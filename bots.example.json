@@ -2,53 +2,48 @@
   "bots": [
     {
       "id": "bot1",
-      "name": "1-Bot",
-      "icon": "⚡",
-      "description": "1-bot maxsus jadvallari va HTTP API",
-      "admin_url": "https://bot1-admin.example.com",
-      "api_url": "https://bot1-api.example.com",
-      "api_key": "",
-      "api_auth_header": "Authorization",
-      "api_auth_prefix": "Bearer",
-      "health_url": "https://bot1-api.example.com/health",
-      "endpoints": [
-        { "label": "Statistika", "path": "/api/stats", "method": "GET" },
-        { "label": "Foydalanuvchilar", "path": "/api/users", "method": "GET" },
-        { "label": "Buyurtmalar", "path": "/api/orders", "method": "GET" }
-      ]
+      "name": "Xon Mafia",
+      "kind": "xon_mafia",
+      "icon": "🕵️",
+      "description": "Xon Mafia — o'yinchilar, Coin/Olmos, klanlar, promokod va sozlamalar",
+      "database_url": "",
+      "bot_token": "",
+      "health_url": ""
     },
     {
       "id": "bot2",
-      "name": "2-Bot",
-      "icon": "🚀",
-      "description": "2-bot admin paneli",
-      "admin_url": "",
-      "api_url": "",
-      "endpoints": [
-        { "label": "Statistika", "path": "/api/stats", "method": "GET" }
-      ]
+      "name": "GiftilOlishBot",
+      "kind": "giftolishbot",
+      "icon": "🎁",
+      "description": "giftilolishbot — buyurtmalar, topuplar, balans, VIP va promokodlar",
+      "database_url": "",
+      "bot_token": "",
+      "health_url": ""
     },
     {
       "id": "bot3",
-      "name": "3-Bot",
-      "icon": "💎",
-      "description": "3-bot admin paneli",
-      "admin_url": "",
-      "api_url": "",
-      "endpoints": []
+      "name": "DeulxDuelBot",
+      "kind": "duelbot",
+      "icon": "⚔️",
+      "description": "deulxduelbot — duellar, qal'alar, world bosslar va o'yinchilar",
+      "database_url": "",
+      "bot_token": "",
+      "health_url": ""
     },
     {
       "id": "bot4",
       "name": "4-Bot",
+      "kind": "generic",
       "icon": "🔥",
-      "description": "4-bot admin paneli",
+      "description": "4-bot admin paneli, API yoki Neon bazasi",
+      "database_url": "",
       "admin_url": "",
-      "api_url": "",
-      "endpoints": []
+      "api_url": ""
     },
     {
       "id": "bot5",
       "name": "Block Guide Bot (5-Bot)",
+      "kind": "block_guide",
       "icon": "🛡",
       "description": "Instagram & Telegram blok maslahat boti (Neon block_users)",
       "use_main_db": true

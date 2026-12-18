@@ -5,9 +5,11 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
+
+SUPPORTED_ADAPTER_KINDS = {"xon_mafia", "giftolishbot", "duelbot", "block_guide"}
 
 
 @dataclass
@@ -31,6 +33,7 @@ class ManagedBot:
     id: str
     slot: int
     name: str
+    kind: str = "generic"
     icon: str = "🤖"
     description: str = ""
     admin_url: str = ""
@@ -41,6 +44,7 @@ class ManagedBot:
     health_url: str = ""
     database_url: str = ""
     use_main_db: bool = False
+    bot_token: str = ""
     tables: list[str] = field(default_factory=list)
     endpoints: list[EndpointSpec] = field(default_factory=list)
 
@@ -57,6 +61,14 @@ class ManagedBot:
         return bool(self.admin_url)
 
     @property
+    def has_adapter(self) -> bool:
+        return self.has_db and self.kind in SUPPORTED_ADAPTER_KINDS
+
+    @property
+    def has_broadcast(self) -> bool:
+        return bool(self.bot_token and self.has_adapter)
+
+    @property
     def is_configured(self) -> bool:
         return self.has_db or self.has_api or self.has_admin_url
 
@@ -66,6 +78,7 @@ class ManagedBot:
             "id": self.id,
             "slot": self.slot,
             "name": self.name,
+            "kind": self.kind,
             "icon": self.icon,
             "description": self.description,
             "admin_url": self.admin_url,
@@ -75,6 +88,8 @@ class ManagedBot:
             "use_main_db": self.use_main_db,
             "has_api": self.has_api,
             "has_admin_url": self.has_admin_url,
+            "has_adapter": self.has_adapter,
+            "has_broadcast": self.has_broadcast,
             "has_health_url": bool(self.health_url or self.api_url or self.admin_url or self.has_db),
             "is_configured": self.is_configured,
             "tables": self.tables,
@@ -100,14 +115,11 @@ def _parse_csv_list(raw: str) -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def _parse_bool_env(raw: str) -> bool:
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 def _parse_endpoints_env(raw: str) -> list[EndpointSpec]:
-    """
-    Parse endpoints from env string.
-    Supports either:
-      1) JSON array: [{"label": "Users", "path": "/api/users", "method": "GET"}]
-      2) Shorthand CSV: "Users:/api/users,Orders:/api/orders,Stats:/api/stats"
-         or "POST:Broadcast:/api/broadcast"
-    """
     text = raw.strip()
     if not text:
         return []
@@ -155,9 +167,9 @@ def _default_endpoints_if_api(api_url: str, existing: list[EndpointSpec]) -> lis
     if existing or not api_url:
         return existing
     return [
+        EndpointSpec(label="Health", path="/health", method="GET"),
         EndpointSpec(label="Statistika", path="/api/stats", method="GET"),
         EndpointSpec(label="Foydalanuvchilar", path="/api/users", method="GET"),
-        EndpointSpec(label="Jadvallar", path="/api/tables", method="GET"),
     ]
 
 
@@ -193,13 +205,35 @@ def _load_json_overrides() -> dict[str, dict[str, Any]]:
     return overrides
 
 
-DEFAULT_SLOT_META: dict[int, tuple[str, str, str]] = {
-    1: ("1-Bot", "⚡", "1-bot admin paneli va API ma'lumotlari"),
-    2: ("2-Bot", "🚀", "2-bot admin paneli va API ma'lumotlari"),
-    3: ("3-Bot", "💎", "3-bot admin paneli va API ma'lumotlari"),
-    4: ("4-Bot", "🔥", "4-bot admin paneli va API ma'lumotlari"),
+# (name, kind, icon, description)
+DEFAULT_SLOT_META: dict[int, tuple[str, str, str, str]] = {
+    1: (
+        "Xon Mafia",
+        "xon_mafia",
+        "🕵️",
+        "Xon Mafia — o'yinchilar, Coin/Olmos, klanlar, promokod va sozlamalar",
+    ),
+    2: (
+        "GiftilOlishBot",
+        "giftolishbot",
+        "🎁",
+        "giftilolishbot — buyurtmalar, topuplar, balans, VIP va promokodlar",
+    ),
+    3: (
+        "DeulxDuelBot",
+        "duelbot",
+        "⚔️",
+        "deulxduelbot — duellar, qal'alar, world bosslar va o'yinchilar",
+    ),
+    4: (
+        "4-Bot",
+        "generic",
+        "🔥",
+        "4-bot admin paneli, API yoki Neon bazasi",
+    ),
     5: (
         "Block Guide Bot (5-Bot)",
+        "block_guide",
         "🛡",
         "Instagram & Telegram blok maslahat boti (Neon block_users)",
     ),
@@ -212,6 +246,7 @@ def load_managed_bots() -> list[ManagedBot]:
     with optional overrides/additions from bots.json or BOTS_CONFIG_JSON.
     """
     overrides = _load_json_overrides()
+    main_bot_token = os.getenv("BOT_TOKEN", "").strip()
     bots: list[ManagedBot] = []
     seen_ids: set[str] = set()
 
@@ -220,9 +255,10 @@ def load_managed_bots() -> list[ManagedBot]:
         prefix = f"BOT{slot}_"
         ov = overrides.get(bot_id, {})
 
-        default_name, default_icon, default_desc = DEFAULT_SLOT_META[slot]
+        default_name, default_kind, default_icon, default_desc = DEFAULT_SLOT_META[slot]
 
         name = os.getenv(f"{prefix}NAME", "").strip() or str(ov.get("name") or default_name)
+        kind = os.getenv(f"{prefix}KIND", "").strip() or str(ov.get("kind") or default_kind)
         icon = os.getenv(f"{prefix}ICON", "").strip() or str(ov.get("icon") or default_icon)
         description = (
             os.getenv(f"{prefix}DESCRIPTION", "").strip()
@@ -254,7 +290,17 @@ def load_managed_bots() -> list[ManagedBot]:
             os.getenv(f"{prefix}DATABASE_URL", "").strip()
             or str(ov.get("database_url") or "")
         )
-        use_main_db = slot == 5 or bool(ov.get("use_main_db", False))
+        use_main_db_env = os.getenv(f"{prefix}USE_MAIN_DB", "")
+        use_main_db = (
+            slot == 5
+            or _parse_bool_env(use_main_db_env)
+            or bool(ov.get("use_main_db", False))
+        )
+        bot_token = (
+            os.getenv(f"{prefix}TOKEN", "").strip()
+            or str(ov.get("bot_token") or "")
+            or (main_bot_token if slot == 5 else "")
+        )
 
         tables_env = os.getenv(f"{prefix}TABLES", "").strip()
         if tables_env:
@@ -288,6 +334,7 @@ def load_managed_bots() -> list[ManagedBot]:
                 id=bot_id,
                 slot=slot,
                 name=name,
+                kind=kind,
                 icon=icon,
                 description=description,
                 admin_url=admin_url,
@@ -298,13 +345,14 @@ def load_managed_bots() -> list[ManagedBot]:
                 health_url=health_url,
                 database_url=database_url,
                 use_main_db=use_main_db,
+                bot_token=bot_token,
                 tables=tables,
                 endpoints=endpoints,
             )
         )
         seen_ids.add(bot_id)
 
-    # Support extra bots defined only in bots.json / BOTS_CONFIG_JSON
+    # Extra bots defined only in bots.json / BOTS_CONFIG_JSON
     next_slot = 6
     for extra_id, ov in overrides.items():
         if extra_id in seen_ids:
@@ -325,6 +373,7 @@ def load_managed_bots() -> list[ManagedBot]:
                 id=extra_id,
                 slot=next_slot,
                 name=str(ov.get("name") or extra_id),
+                kind=str(ov.get("kind") or "generic"),
                 icon=str(ov.get("icon") or "🤖"),
                 description=str(ov.get("description") or ""),
                 admin_url=str(ov.get("admin_url") or "").rstrip("/"),
@@ -335,6 +384,7 @@ def load_managed_bots() -> list[ManagedBot]:
                 health_url=str(ov.get("health_url") or ""),
                 database_url=str(ov.get("database_url") or ""),
                 use_main_db=bool(ov.get("use_main_db", False)),
+                bot_token=str(ov.get("bot_token") or ""),
                 tables=[str(t) for t in (ov.get("tables") or [])],
                 endpoints=_default_endpoints_if_api(api_url, endpoints),
             )

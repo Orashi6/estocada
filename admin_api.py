@@ -11,6 +11,13 @@ from urllib.parse import urlencode
 import aiohttp
 from aiohttp import web
 
+from bot_adapters import (
+    execute_bot_action,
+    get_bot_overview,
+    get_broadcast_recipient_ids,
+    search_bot_users,
+    send_bot_broadcast,
+)
 from bots_config import ManagedBot
 from db import DatabaseManager
 from webapp_auth import VerifiedAdmin, WebAppAuthError, authenticate_admin_request
@@ -19,6 +26,41 @@ logger = logging.getLogger(__name__)
 
 WEBAPP_DIR = Path(__file__).resolve().parent / "webapp"
 ALLOWED_PROXY_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
+
+PRIORITY_TABLES: dict[str, list[str]] = {
+    "xon_mafia": [
+        "users",
+        "bot_settings",
+        "promo_codes",
+        "clans",
+        "star_payments",
+        "required_channels",
+        "transactions",
+        "admin_audit_logs",
+    ],
+    "giftolishbot": [
+        "users",
+        "topups",
+        "orders",
+        "settings",
+        "promocodes",
+        "prices",
+        "cards",
+        "blocked_users",
+        "fsub_channels",
+    ],
+    "duelbot": [
+        "user_profiles",
+        "duel_history",
+        "user_castles",
+        "world_bosses",
+        "bot_settings",
+        "star_payments",
+        "teams",
+        "force_sub_channels",
+    ],
+    "block_guide": ["block_users"],
+}
 
 
 class AdminAPI:
@@ -60,14 +102,20 @@ class AdminAPI:
         app.router.add_get("/api/bots", self.api_list_bots)
         app.router.add_get("/api/bots/health", self.api_bots_health)
 
-        # PostgreSQL / Neon table management per bot
+        # Dedicated Bot Admin Panel endpoints (Xon Mafia, GiftilOlishBot, DeulxDuelBot, Block Guide)
+        app.router.add_get("/api/bots/{bot_id}/overview", self.api_bot_overview)
+        app.router.add_get("/api/bots/{bot_id}/users", self.api_bot_users)
+        app.router.add_post("/api/bots/{bot_id}/action", self.api_bot_action)
+        app.router.add_post("/api/bots/{bot_id}/broadcast", self.api_bot_broadcast)
+
+        # Generic PostgreSQL / Neon table management per bot
         app.router.add_get("/api/bots/{bot_id}/tables", self.api_list_tables)
         app.router.add_get("/api/bots/{bot_id}/tables/{table}/rows", self.api_get_rows)
         app.router.add_post("/api/bots/{bot_id}/tables/{table}/rows", self.api_insert_row)
         app.router.add_patch("/api/bots/{bot_id}/tables/{table}/rows/{pk}", self.api_update_row)
         app.router.add_delete("/api/bots/{bot_id}/tables/{table}/rows/{pk}", self.api_delete_row)
 
-        # Server-side HTTP API Proxy per bot (avoids CORS & hides API keys)
+        # Server-side HTTP API Proxy per bot (optional external HTTP APIs)
         app.router.add_post("/api/bots/{bot_id}/proxy", self.api_proxy_request)
 
     # ------------------------------------------------------------------
@@ -186,9 +234,8 @@ class AdminAPI:
 
         start = time.perf_counter()
 
-        # Check HTTP endpoint if configured
-        probe_url = bot.health_url or bot.api_url or bot.admin_url
-        if probe_url:
+        if bot.health_url or bot.api_url or (bot.admin_url and not bot.has_db):
+            probe_url = bot.health_url or bot.api_url or bot.admin_url
             try:
                 session = await self._get_session()
                 headers = self._build_auth_headers(bot) if bot.api_url else {}
@@ -211,7 +258,6 @@ class AdminAPI:
                     "detail": str(exc)[:120],
                 }
 
-        # Fallback: check PostgreSQL / Neon connection
         if bot.has_db:
             try:
                 db = await self._db_manager.get_for_bot(bot.id, bot.database_url, bot.use_main_db)
@@ -256,7 +302,142 @@ class AdminAPI:
         )
 
     # ------------------------------------------------------------------
-    # PostgreSQL / Neon Table Management Endpoints
+    # Dedicated Bot Admin Endpoints (Xon Mafia, GiftilOlishBot, DeulxDuelBot, Block Guide)
+    # ------------------------------------------------------------------
+
+    async def api_bot_overview(self, request: web.Request) -> web.Response:
+        try:
+            self._require_admin(request)
+        except WebAppAuthError as exc:
+            return self._json_error(str(exc), status=403)
+
+        bot = self._get_bot(request)
+        if not bot.has_adapter:
+            return self._json_error("Ushbu botga Neon bazasi ulanmagan.", status=400)
+
+        try:
+            db = await self._db_manager.get_for_bot(bot.id, bot.database_url, bot.use_main_db)
+            overview = await get_bot_overview(bot.kind, db)
+            return web.json_response({"ok": True, **overview})
+        except Exception as exc:
+            logger.exception("Overview failed for %s (%s)", bot.id, bot.kind)
+            return self._json_error(f"Statistikani yuklashda xatolik: {exc}", status=500)
+
+    async def api_bot_users(self, request: web.Request) -> web.Response:
+        try:
+            self._require_admin(request)
+        except WebAppAuthError as exc:
+            return self._json_error(str(exc), status=403)
+
+        bot = self._get_bot(request)
+        if not bot.has_adapter:
+            return self._json_error("Ushbu botga Neon bazasi ulanmagan.", status=400)
+
+        query = request.query.get("q", "")
+        try:
+            limit = max(1, min(int(request.query.get("limit", "20")), 50))
+        except ValueError:
+            limit = 20
+
+        try:
+            db = await self._db_manager.get_for_bot(bot.id, bot.database_url, bot.use_main_db)
+            users = await search_bot_users(bot.kind, db, query=query, limit=limit)
+            return web.json_response({"ok": True, "kind": bot.kind, "users": users})
+        except Exception as exc:
+            logger.exception("User search failed for %s", bot.id)
+            return self._json_error(f"Foydalanuvchilarni qidirishda xatolik: {exc}", status=500)
+
+    async def api_bot_action(self, request: web.Request) -> web.Response:
+        try:
+            admin = self._require_admin(request)
+        except WebAppAuthError as exc:
+            return self._json_error(str(exc), status=403)
+
+        bot = self._get_bot(request)
+        if not bot.has_adapter:
+            return self._json_error("Ushbu botga Neon bazasi ulanmagan.", status=400)
+
+        try:
+            data = await request.json()
+            if not isinstance(data, dict):
+                return self._json_error("JSON obyekt kerak.", status=400)
+        except Exception:
+            return self._json_error("Noto'g'ri JSON so'rov.", status=400)
+
+        action = str(data.get("action") or "").strip()
+        payload = data.get("payload")
+        if not isinstance(payload, dict):
+            payload = {}
+        payload.setdefault("admin_id", admin.user_id)
+
+        try:
+            db = await self._db_manager.get_for_bot(bot.id, bot.database_url, bot.use_main_db)
+            result = await execute_bot_action(bot.kind, db, action, payload)
+            return web.json_response({"ok": True, **result})
+        except LookupError as exc:
+            return self._json_error(str(exc), status=404)
+        except ValueError as exc:
+            return self._json_error(str(exc), status=400)
+        except Exception as exc:
+            logger.exception("Action %s failed for %s", action, bot.id)
+            return self._json_error(f"Amalni bajarishda xatolik: {exc}", status=500)
+
+    async def api_bot_broadcast(self, request: web.Request) -> web.Response:
+        try:
+            self._require_admin(request)
+        except WebAppAuthError as exc:
+            return self._json_error(str(exc), status=403)
+
+        bot = self._get_bot(request)
+        if not bot.has_adapter:
+            return self._json_error("Ushbu botga Neon bazasi ulanmagan.", status=400)
+
+        try:
+            data = await request.json()
+            if not isinstance(data, dict):
+                return self._json_error("JSON obyekt kerak.", status=400)
+        except Exception:
+            return self._json_error("Noto'g'ri JSON so'rov.", status=400)
+
+        dry_run = bool(data.get("dry_run", False))
+        text = str(data.get("text") or "").strip()
+
+        try:
+            db = await self._db_manager.get_for_bot(bot.id, bot.database_url, bot.use_main_db)
+            recipient_ids = await get_broadcast_recipient_ids(bot.kind, db)
+        except Exception as exc:
+            logger.exception("Failed fetching broadcast recipients for %s", bot.id)
+            return self._json_error(f"Qabul qiluvchilarni olishda xatolik: {exc}", status=500)
+
+        if dry_run:
+            return web.json_response(
+                {
+                    "ok": True,
+                    "dry_run": True,
+                    "recipients": len(recipient_ids),
+                    "has_token": bool(bot.bot_token),
+                }
+            )
+
+        if not bot.bot_token:
+            return self._json_error(
+                f"Broadcast uchun {bot.id.upper()}_TOKEN ni Northflank env ga kiriting.",
+                status=400,
+            )
+        if not text:
+            return self._json_error("Xabar matni bo'sh bo'lmasligi kerak.", status=400)
+
+        session = await self._get_session()
+        report = await send_bot_broadcast(
+            bot_token=bot.bot_token,
+            recipient_ids=recipient_ids,
+            text=text,
+            session=session,
+        )
+        return web.json_response({"ok": True, **report})
+
+    # ------------------------------------------------------------------
+    # PostgreSQL / Neon Generic Table Management Endpoints
     # ------------------------------------------------------------------
 
     async def api_list_tables(self, request: web.Request) -> web.Response:
@@ -272,8 +453,9 @@ class AdminAPI:
         try:
             db = await self._db_manager.get_for_bot(bot.id, bot.database_url, bot.use_main_db)
             tables = await db.list_tables(allowed_tables=bot.tables or None)
-            # Prioritize block_users first if present
-            tables.sort(key=lambda t: (0 if t["name"] == "block_users" else 1, t["name"]))
+            prio = PRIORITY_TABLES.get(bot.kind, [])
+            prio_idx = {name: idx for idx, name in enumerate(prio)}
+            tables.sort(key=lambda t: (prio_idx.get(t["name"], 999), t["name"]))
             return web.json_response({"ok": True, "tables": tables})
         except Exception as exc:
             logger.exception("Error listing tables for %s", bot.id)
@@ -443,7 +625,6 @@ class AdminAPI:
             return self._json_error(f"Ruxsat etilmagan metod: {method}", status=400)
 
         path = str(req_data.get("path") or "/").strip()
-        # Prevent SSRF / open redirect to arbitrary external hosts
         if not path.startswith("/") or path.startswith("//") or "://" in path:
             return self._json_error("Path '/' bilan boshlanishi shart.", status=400)
 

@@ -33,7 +33,7 @@
           <button id="nav-back-btn" class="icon-btn hidden" aria-label="Orqaga">←</button>
           <div>
             <h1 id="topbar-title" class="topbar-title">Bot Admin Hub</h1>
-            <div id="topbar-subtitle" class="topbar-subtitle">Barcha 5 ta bot yagona panelda</div>
+            <div id="topbar-subtitle" class="topbar-subtitle">Barcha botlar yagona panelda</div>
           </div>
         </div>
         <div class="topbar-actions">
@@ -46,7 +46,7 @@
       <main id="hub-view" class="content">
         <section class="stats-grid" id="summary-stats">
           <div class="stat-card">
-            <span class="stat-label">Botlar</span>
+            <span class="stat-label">Ulangan botlar</span>
             <strong class="stat-value" id="stat-configured">0 / 5</strong>
           </div>
           <div class="stat-card">
@@ -75,6 +75,46 @@
       <main id="bot-view" class="content hidden">
         <div id="bot-banner" class="bot-banner"></div>
         <div id="bot-tabs" class="tabs"></div>
+
+        <!-- Dedicated Bot Admin Control Panel Tab -->
+        <section id="tab-overview" class="tab-panel hidden">
+          <div id="overview-kpis" class="stats-grid"></div>
+          <div id="overview-toggles"></div>
+          <div id="overview-special"></div>
+
+          <!-- User / Player Manager -->
+          <div class="card" id="overview-users-card">
+            <div class="section-header" style="margin-bottom:8px">
+              <div class="card-title" style="margin:0">👥 Foydalanuvchilar / O'yinchilar</div>
+              <button id="overview-users-refresh" class="btn btn-secondary btn-sm">🔄</button>
+            </div>
+            <input
+              id="overview-user-search"
+              type="search"
+              class="input"
+              placeholder="ID, @username yoki ism bo'yicha qidirish..."
+            />
+            <div id="overview-users-list" class="item-list" style="margin-top:10px"></div>
+          </div>
+
+          <!-- Broadcast Card -->
+          <div class="card" id="overview-broadcast-card">
+            <div class="section-header" style="margin-bottom:8px">
+              <div class="card-title" style="margin:0">📢 Broadcast (Xabar yuborish)</div>
+              <span id="broadcast-count-badge" class="badge badge-muted">…</span>
+            </div>
+            <textarea
+              id="broadcast-text-input"
+              class="input textarea"
+              rows="3"
+              placeholder="HTML formatida xabar yozing (masalan: <b>Yangilik!</b> ...)"
+            ></textarea>
+            <div class="row-actions" style="margin-top:8px">
+              <button id="broadcast-check-btn" class="btn btn-secondary btn-sm">Qabul qiluvchilar soni</button>
+              <button id="broadcast-send-btn" class="btn btn-primary btn-sm">📢 Yuborish</button>
+            </div>
+          </div>
+        </section>
 
         <!-- DB Tables Tab -->
         <section id="tab-db" class="tab-panel hidden">
@@ -177,14 +217,14 @@
           ></iframe>
         </section>
 
-        <!-- Unconfigured Slot Guide -->
+        <!-- Setup Guide -->
         <section id="tab-setup" class="tab-panel hidden">
           <div class="card setup-card" id="setup-guide-content"></div>
         </section>
       </main>
     </div>
 
-    <!-- Modal (Row Editor / Inspector / Config Help) -->
+    <!-- Modal (Row Editor / Action Prompt / Config Help) -->
     <div id="modal-backdrop" class="modal-backdrop hidden">
       <div class="modal-sheet">
         <div class="modal-header">
