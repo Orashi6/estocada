@@ -8,7 +8,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY bot.py db.py handlers.py keyboards.py texts.py schema.sql ./
+COPY . .
 
 EXPOSE 8080
 

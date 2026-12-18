@@ -11,7 +11,9 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from dotenv import load_dotenv
 
-from db import Database
+from admin_api import AdminAPI
+from bots_config import load_managed_bots, parse_admin_ids
+from db import Database, DatabaseManager
 from handlers import router
 
 logging.basicConfig(
@@ -25,15 +27,17 @@ async def _health_handler(_request: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "service": "block-guide-bot"})
 
 
-async def start_health_server(port: int) -> web.AppRunner:
+async def start_web_server(port: int, admin_api: AdminAPI) -> web.AppRunner:
     app = web.Application()
     app.router.add_get("/", _health_handler)
     app.router.add_get("/health", _health_handler)
+    admin_api.register_routes(app)
+
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, host="0.0.0.0", port=port)
     await site.start()
-    logger.info("Health check server listening on 0.0.0.0:%s", port)
+    logger.info("Web & Admin Mini App server listening on 0.0.0.0:%s", port)
     return runner
 
 
@@ -42,14 +46,34 @@ async def main() -> None:
 
     bot_token = os.getenv("BOT_TOKEN", "").strip()
     database_url = os.getenv("DATABASE_URL", "").strip()
+    admin_ids = parse_admin_ids(os.getenv("ADMIN_IDS", ""))
+    mini_app_url = os.getenv("MINI_APP_URL", "").strip()
+    dev_admin_token = os.getenv("DEV_ADMIN_TOKEN", "").strip()
 
     if not bot_token:
         raise RuntimeError("BOT_TOKEN environment variable is required.")
     if not database_url:
         raise RuntimeError("DATABASE_URL environment variable is required.")
 
-    db = Database(database_url)
+    db = Database(database_url, init_block_users=True)
     await db.connect()
+    db_manager = DatabaseManager(db)
+
+    managed_bots = load_managed_bots()
+    logger.info(
+        "Loaded %d managed bots (%d configured), %d admin IDs.",
+        len(managed_bots),
+        sum(1 for b in managed_bots if b.is_configured),
+        len(admin_ids),
+    )
+
+    admin_api = AdminAPI(
+        bot_token=bot_token,
+        admin_ids=admin_ids,
+        bots=managed_bots,
+        db_manager=db_manager,
+        dev_admin_token=dev_admin_token,
+    )
 
     bot = Bot(
         token=bot_token,
@@ -57,12 +81,14 @@ async def main() -> None:
     )
     dp = Dispatcher()
     dp["db"] = db
+    dp["admin_ids"] = admin_ids
+    dp["mini_app_url"] = mini_app_url
     dp.include_router(router)
 
-    health_runner: Optional[web.AppRunner] = None
-    if os.getenv("DISABLE_HEALTH_SERVER", "").strip().lower() not in ("1", "true", "yes"):
+    web_runner: Optional[web.AppRunner] = None
+    if os.getenv("DISABLE_WEB_SERVER", "").strip().lower() not in ("1", "true", "yes"):
         port = int(os.getenv("PORT", "8080"))
-        health_runner = await start_health_server(port)
+        web_runner = await start_web_server(port, admin_api)
 
     try:
         await bot.delete_webhook(drop_pending_updates=True)
@@ -70,9 +96,11 @@ async def main() -> None:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         logger.info("Shutting down bot...")
-        if health_runner is not None:
-            await health_runner.cleanup()
+        if web_runner is not None:
+            await web_runner.cleanup()
+        await admin_api.close()
         await bot.session.close()
+        await db_manager.close_extra()
         await db.close()
 
 

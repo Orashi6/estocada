@@ -1,0 +1,57 @@
+{
+  "bots": [
+    {
+      "id": "bot1",
+      "name": "1-Bot",
+      "icon": "⚡",
+      "description": "1-bot maxsus jadvallari va HTTP API",
+      "admin_url": "https://bot1-admin.example.com",
+      "api_url": "https://bot1-api.example.com",
+      "api_key": "",
+      "api_auth_header": "Authorization",
+      "api_auth_prefix": "Bearer",
+      "health_url": "https://bot1-api.example.com/health",
+      "endpoints": [
+        { "label": "Statistika", "path": "/api/stats", "method": "GET" },
+        { "label": "Foydalanuvchilar", "path": "/api/users", "method": "GET" },
+        { "label": "Buyurtmalar", "path": "/api/orders", "method": "GET" }
+      ]
+    },
+    {
+      "id": "bot2",
+      "name": "2-Bot",
+      "icon": "🚀",
+      "description": "2-bot admin paneli",
+      "admin_url": "",
+      "api_url": "",
+      "endpoints": [
+        { "label": "Statistika", "path": "/api/stats", "method": "GET" }
+      ]
+    },
+    {
+      "id": "bot3",
+      "name": "3-Bot",
+      "icon": "💎",
+      "description": "3-bot admin paneli",
+      "admin_url": "",
+      "api_url": "",
+      "endpoints": []
+    },
+    {
+      "id": "bot4",
+      "name": "4-Bot",
+      "icon": "🔥",
+      "description": "4-bot admin paneli",
+      "admin_url": "",
+      "api_url": "",
+      "endpoints": []
+    },
+    {
+      "id": "bot5",
+      "name": "Block Guide Bot (5-Bot)",
+      "icon": "🛡",
+      "description": "Instagram & Telegram blok maslahat boti (Neon block_users)",
+      "use_main_db": true
+    }
+  ]
+}
