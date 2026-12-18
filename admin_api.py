@@ -21,6 +21,7 @@ from bot_adapters import (
 )
 from bots_config import ManagedBot
 from db import DatabaseManager
+from monitoring import ServerMonitor
 from webapp_auth import VerifiedAdmin, WebAppAuthError, authenticate_admin_request
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ class AdminAPI:
         self._db_manager = db_manager
         self._dev_admin_token = dev_admin_token
         self._http_session: Optional[aiohttp.ClientSession] = None
+        self.monitor = ServerMonitor()
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._http_session is None or self._http_session.closed:
@@ -102,6 +104,7 @@ class AdminAPI:
         app.router.add_get("/api/me", self.api_me)
         app.router.add_get("/api/bots", self.api_list_bots)
         app.router.add_get("/api/bots/health", self.api_bots_health)
+        app.router.add_get("/api/monitoring", self.api_monitoring)
 
         # Dedicated Bot Admin Panel endpoints (Xon Mafia, GiftilOlishBot, DeulxDuelBot, Block Guide)
         app.router.add_get("/api/bots/{bot_id}/overview", self.api_bot_overview)
@@ -336,6 +339,20 @@ class AdminAPI:
                 },
             }
         )
+
+    async def api_monitoring(self, request: web.Request) -> web.Response:
+        try:
+            self._require_admin(request)
+        except WebAppAuthError as exc:
+            return self._json_error(str(exc), status=403)
+
+        session = await self._get_session()
+        report = await self.monitor.collect_full_report(
+            bots=self._bots,
+            db_manager=self._db_manager,
+            session=session,
+        )
+        return web.json_response({"ok": True, **report})
 
     # ------------------------------------------------------------------
     # Dedicated Bot Admin Endpoints (Xon Mafia, GiftilOlishBot, DeulxDuelBot, Block Guide)

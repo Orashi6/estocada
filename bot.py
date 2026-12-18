@@ -28,7 +28,26 @@ async def _health_handler(_request: web.Request) -> web.Response:
 
 
 async def start_web_server(port: int, admin_api: AdminAPI) -> web.AppRunner:
-    app = web.Application()
+    @web.middleware
+    async def metrics_middleware(request: web.Request, handler):
+        if not request.path.startswith("/api/"):
+            return await handler(request)
+        start = asyncio.get_running_loop().time()
+        try:
+            resp = await handler(request)
+            elapsed_ms = (asyncio.get_running_loop().time() - start) * 1000.0
+            admin_api.monitor.record_api_call(resp.status, elapsed_ms)
+            return resp
+        except web.HTTPException as exc:
+            elapsed_ms = (asyncio.get_running_loop().time() - start) * 1000.0
+            admin_api.monitor.record_api_call(exc.status, elapsed_ms)
+            raise
+        except Exception:
+            elapsed_ms = (asyncio.get_running_loop().time() - start) * 1000.0
+            admin_api.monitor.record_api_call(500, elapsed_ms)
+            raise
+
+    app = web.Application(middlewares=[metrics_middleware])
     app.router.add_get("/", _health_handler)
     app.router.add_get("/health", _health_handler)
     admin_api.register_routes(app)

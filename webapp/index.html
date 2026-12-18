@@ -67,7 +67,7 @@
       </header>
 
       <!-- HUB VIEW -->
-      <main id="hub-view" class="content reveal-mask">
+      <main id="hub-view" class="content content-with-dock reveal-mask">
         <section class="stats-grid" id="summary-stats">
           <div class="stat-card">
             <div class="stat-head">
@@ -111,6 +111,33 @@
         </div>
 
         <section id="bots-grid" class="bots-grid"></section>
+      </main>
+
+      <!-- SERVER & BOTS MONITORING VIEW -->
+      <main id="server-view" class="content content-with-dock hidden reveal-mask">
+        <div class="monitor-bar">
+          <div class="live-indicator">
+            <span class="live-pulse" id="monitor-live-dot"></span>
+            <span class="small" style="font-weight:650" id="monitor-updated-at">Monitoring tayyor</span>
+          </div>
+          <div class="row-actions" style="align-items:center">
+            <span class="muted small">Avto 15s</span>
+            <label class="craft-switch">
+              <input id="monitor-auto-toggle" type="checkbox" checked />
+              <span class="craft-track"><span class="craft-thumb"></span></span>
+            </label>
+          </div>
+        </div>
+
+        <div id="server-overview-card"></div>
+
+        <div class="section-row" style="margin-top:14px;margin-bottom:10px">
+          <div class="card-title">Botlar holati va Neon DB monitoringi</div>
+          <span class="pill-tag" id="monitor-total-db-mb">—</span>
+        </div>
+        <div id="monitor-bots-list" class="item-list"></div>
+
+        <div id="monitor-incidents-wrap" style="margin-top:14px"></div>
       </main>
 
       <!-- BOT WORKSPACE VIEW -->
@@ -279,7 +306,20 @@
         </section>
       </main>
 
-      <!-- Thumb-Zone Floating Bottom Dock (Fitts's Law) -->
+      <!-- Hub Bottom Dock (Botlar / Server Monitoring) -->
+      <nav id="hub-dock" class="bot-dock" aria-label="Hub navigatsiyasi">
+        <button class="dock-item active" data-hub-tab="bots">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Botlar</span>
+        </button>
+        <button class="dock-item" data-hub-tab="server">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
+          <span>Server</span>
+          <span id="hub-server-badge" class="dock-badge hidden">!</span>
+        </button>
+      </nav>
+
+      <!-- Thumb-Zone Floating Bottom Dock (Bot Workspace) -->
       <nav id="bot-dock" class="bot-dock hidden" aria-label="Bot navigatsiyasi"></nav>
     </div>
 

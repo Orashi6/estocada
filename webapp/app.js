@@ -14,7 +14,11 @@
     bots: [],
     health: {},
     totals: null,
+    hubTab: "bots", // "bots" | "server"
     hubFilter: "all",
+    monitorData: null,
+    monitorTimer: null,
+    monitorAuto: true,
     currentBot: null,
     currentTab: null,
     currentModule: null, // Active dedicated sub-section inside "Bo'limlar"
@@ -330,26 +334,307 @@
     }
   }
 
-  function renderHub() {
+  function renderHub(targetHubTab = null) {
+    if (targetHubTab) state.hubTab = targetHubTab;
     state.currentBot = null;
     state.currentModule = null;
-    $("hub-view").classList.remove("hidden");
     $("bot-view").classList.add("hidden");
     $("bot-dock").classList.add("hidden");
-    document.body.classList.remove("dock-visible");
+    $("hub-dock").classList.remove("hidden");
+    document.body.classList.add("dock-visible");
     $("nav-back-btn").classList.add("hidden");
-    $("topbar-title").textContent = "Admin Hub";
-    $("topbar-subtitle").textContent = `${state.bots.length} ta bot yagona boshqaruvda`;
     if (tg?.BackButton) tg.BackButton.hide();
 
-    const adminName = state.admin?.username
-      ? `@${state.admin.username}`
-      : state.admin?.first_name || "Admin";
-    $("admin-badge").textContent = adminName;
+    $("hub-dock")
+      .querySelectorAll(".dock-item")
+      .forEach((b) => b.classList.toggle("active", b.dataset.hubTab === state.hubTab));
 
-    updateHubSummaryStats();
-    renderBotCards();
-    requestAnimationFrame(() => positionSegmentIndicator("hub-filter-bar", "hub-filter-indicator"));
+    const isServer = state.hubTab === "server";
+    $("hub-view").classList.toggle("hidden", isServer);
+    $("server-view").classList.toggle("hidden", !isServer);
+
+    if (isServer) {
+      $("topbar-title").textContent = "Server & Monitoring";
+      $("topbar-subtitle").textContent = "Northflank · Neon DB · Telegram API";
+      loadServerMonitoring(false);
+      startMonitorAutoRefresh();
+    } else {
+      stopMonitorAutoRefresh();
+      $("topbar-title").textContent = "Admin Hub";
+      $("topbar-subtitle").textContent = `${state.bots.length} ta bot yagona boshqaruvda`;
+      const adminName = state.admin?.username
+        ? `@${state.admin.username}`
+        : state.admin?.first_name || "Admin";
+      $("admin-badge").textContent = adminName;
+      updateHubSummaryStats();
+      renderBotCards();
+      requestAnimationFrame(() => positionSegmentIndicator("hub-filter-bar", "hub-filter-indicator"));
+    }
+  }
+
+  function startMonitorAutoRefresh() {
+    stopMonitorAutoRefresh();
+    $("monitor-live-dot").classList.toggle("paused", !state.monitorAuto);
+    if (!state.monitorAuto) return;
+    state.monitorTimer = setInterval(() => {
+      if (!state.currentBot && state.hubTab === "server") {
+        loadServerMonitoring(false);
+      }
+    }, 15000);
+  }
+
+  function stopMonitorAutoRefresh() {
+    if (state.monitorTimer) {
+      clearInterval(state.monitorTimer);
+      state.monitorTimer = null;
+    }
+  }
+
+  function buildSparklineSvg(points, tone = "#10b981") {
+    if (!points || points.length < 2) {
+      return `<svg class="sparkline-svg" viewBox="0 0 120 28"><line x1="0" y1="14" x2="120" y2="14" stroke="rgba(148,163,184,0.28)" stroke-width="1.5" stroke-dasharray="3 3"/></svg>`;
+    }
+    const min = Math.min(...points);
+    const max = Math.max(...points);
+    const span = Math.max(1, max - min);
+    const coords = points.map((v, i) => {
+      const x = (i / (points.length - 1)) * 116 + 2;
+      const y = 24 - ((v - min) / span) * 20;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const last = coords[coords.length - 1].split(",");
+    return `
+      <svg class="sparkline-svg" viewBox="0 0 120 28" preserveAspectRatio="none">
+        <polyline fill="none" stroke="${tone}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${coords.join(" ")}"/>
+        <circle cx="${last[0]}" cy="${last[1]}" r="2.6" fill="${tone}"/>
+      </svg>`;
+  }
+
+  async function loadServerMonitoring(animateBtn = false) {
+    const refreshBtn = $("health-refresh-btn");
+    if (animateBtn) refreshBtn.classList.add("is-loading");
+    if (!state.monitorData) {
+      $("server-overview-card").innerHTML = `<div class="skel skel-card"></div>`;
+      $("monitor-bots-list").innerHTML = `<div class="skel skel-card"></div><div class="skel skel-card"></div>`;
+    }
+
+    try {
+      const data = await apiFetch("/api/monitoring");
+      state.monitorData = data;
+      renderServerMonitoring();
+
+      const badCount = (data.summary?.offline || 0) + (data.summary?.degraded || 0);
+      const badge = $("hub-server-badge");
+      if (badCount > 0) {
+        badge.textContent = String(badCount);
+        badge.classList.remove("hidden");
+      } else {
+        badge.classList.add("hidden");
+      }
+
+      if (animateBtn) {
+        refreshBtn.classList.remove("is-loading");
+        refreshBtn.classList.add("is-done");
+        haptic("success");
+        setTimeout(() => refreshBtn.classList.remove("is-done"), 1000);
+      }
+    } catch (err) {
+      refreshBtn.classList.remove("is-loading");
+      $("server-overview-card").innerHTML = `<div class="surface-card empty-state">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderServerMonitoring() {
+    const data = state.monitorData;
+    if (!data) return;
+    const srv = data.server || {};
+    const mem = srv.memory || {};
+    const disk = srv.disk || {};
+    const sum = data.summary || {};
+
+    const ts = new Date((data.timestamp || Date.now() / 1000) * 1000);
+    $("monitor-updated-at").textContent = `Yangilandi · ${ts.toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+    $("monitor-total-db-mb").textContent = `Jami DB: ${sum.total_db_mb || 0} MB`;
+
+    const memPct = mem.percent != null ? mem.percent : Math.min(100, Math.round(((mem.used_mb || 0) / 512) * 100));
+    const memTone = memPct > 85 ? "red" : memPct > 65 ? "amber" : "green";
+    const diskTone = (disk.percent || 0) > 85 ? "red" : (disk.percent || 0) > 70 ? "amber" : "green";
+
+    $("server-overview-card").innerHTML = `
+      <div class="stats-grid" style="margin-bottom:12px">
+        <div class="stat-card">
+          <span class="stat-label">Server Uptime</span>
+          <strong class="stat-value tone-green" style="font-size:18px">${escapeHtml(srv.uptime_human || "0d")}</strong>
+          <span class="stat-sub">Python ${escapeHtml(srv.python_version || "")}</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Botlar holati</span>
+          <strong class="stat-value ${sum.offline ? "tone-red" : "tone-green"}">${sum.online || 0} / ${sum.total || 0}</strong>
+          <span class="stat-sub">${sum.degraded ? `${sum.degraded} degraded` : sum.offline ? `${sum.offline} oflayn` : "Barchasi barqaror"}</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">API So'rovlar</span>
+          <strong class="stat-value">${fmtNum(srv.api_requests || 0)}</strong>
+          <span class="stat-sub">O'rtacha ${srv.avg_api_ms || 0} ms · ${srv.api_errors || 0} xato</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">CPU Load / Tasks</span>
+          <strong class="stat-value" style="font-size:18px">${(srv.load_avg || [0])[0]}</strong>
+          <span class="stat-sub">${srv.cpu_count || 1} core · ${srv.async_tasks || 0} task · ${srv.active_db_pools || 0} pool</span>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <div class="card-head" style="margin-bottom:10px">
+          <div class="card-title">Konteyner resurslari</div>
+          <span class="pill-tag">${escapeHtml(srv.platform || "Linux")}</span>
+        </div>
+        <div class="resource-row">
+          <div class="resource-head">
+            <span class="muted">RAM xotira</span>
+            <b>${mem.used_mb || 0} MB ${mem.limit_mb ? `/ ${mem.limit_mb} MB (${memPct}%)` : ""}</b>
+          </div>
+          <div class="progress-track"><div class="progress-fill ${memTone}" style="width:${memPct}%"></div></div>
+        </div>
+        <div class="resource-row">
+          <div class="resource-head">
+            <span class="muted">Disk maydoni</span>
+            <b>${disk.used_gb || 0} GB / ${disk.total_gb || 0} GB (${disk.percent || 0}%)</b>
+          </div>
+          <div class="progress-track"><div class="progress-fill ${diskTone}" style="width:${disk.percent || 0}%"></div></div>
+        </div>
+      </div>
+    `;
+
+    const probeDot = (status) => {
+      if (status === "online") return `<span class="status-dot" style="background:var(--green)"></span>`;
+      if (status === "offline") return `<span class="status-dot" style="background:var(--red)"></span>`;
+      return `<span class="status-dot" style="background:var(--text-sec)"></span>`;
+    };
+
+    const overallPill = (st) => {
+      if (st === "online") return `<span class="status-pill status-online"><span class="status-dot"></span>Online</span>`;
+      if (st === "degraded") return `<span class="status-pill status-degraded"><span class="status-dot"></span>Qisman</span>`;
+      if (st === "offline") return `<span class="status-pill status-offline"><span class="status-dot"></span>Offline</span>`;
+      return `<span class="status-pill status-unconfigured"><span class="status-dot"></span>Sozlanmagan</span>`;
+    };
+
+    $("monitor-bots-list").innerHTML = (data.bots || [])
+      .map((b) => {
+        const svg = BOT_SVGS[b.kind] || BOT_SVGS.generic;
+        const db = b.db || {};
+        const http = b.http || {};
+        const tgp = b.telegram || {};
+        const sparkColor = b.overall === "online" ? "#10b981" : b.overall === "degraded" ? "#f59e0b" : "#f43f5e";
+
+        const dbVal = !db.configured ? "Yo'q" : db.status === "online" ? `${db.latency_ms} ms` : "Xatolik";
+        const httpVal = !http.configured ? "Yo'q" : http.status === "online" ? `${http.http_status} · ${http.latency_ms}ms` : "Offline";
+        const tgVal = !tgp.configured ? "Token yo'q" : tgp.status === "online" ? `@${tgp.username || "ok"}` : "Xatolik";
+
+        const errs = [db.error && `Neon DB: ${db.error}`, http.error && `HTTP: ${http.error}`, tgp.error && `Telegram: ${tgp.error}`].filter(Boolean);
+        const stPct = db.storage_percent || 0;
+        const stTone = stPct > 80 ? "red" : stPct > 60 ? "amber" : "green";
+
+        return `
+          <div class="surface-card" style="margin-bottom:0">
+            <div class="item-row-top monitor-open-bot" data-bot-id="${escapeHtml(b.bot_id)}" style="cursor:pointer;margin-bottom:10px">
+              <div class="bot-identity">
+                <div class="bot-emblem emblem-${escapeHtml(b.kind)}">${svg}</div>
+                <div style="min-width:0">
+                  <div class="bot-name">${escapeHtml(b.name)}</div>
+                  <div class="muted small tabular">${db.status === "online" ? `${fmtNum(db.users || 0)} user · ${db.db_size_mb} MB` : escapeHtml(b.kind)}</div>
+                </div>
+              </div>
+              ${overallPill(b.overall)}
+            </div>
+
+            <div class="probe-grid">
+              <div class="probe-box">
+                <div class="probe-label">${probeDot(db.status)}Neon DB</div>
+                <div class="probe-val">${escapeHtml(dbVal)}</div>
+              </div>
+              <div class="probe-box">
+                <div class="probe-label">${probeDot(http.status)}HTTP</div>
+                <div class="probe-val">${escapeHtml(httpVal)}</div>
+              </div>
+              <div class="probe-box">
+                <div class="probe-label">${probeDot(tgp.status)}Telegram</div>
+                <div class="probe-val">${escapeHtml(tgVal)}</div>
+              </div>
+            </div>
+
+            ${
+              db.status === "online"
+                ? `<div class="resource-row" style="margin-top:10px">
+                    <div class="resource-head">
+                      <span class="muted">Neon hajmi (512 MB limit)</span>
+                      <b>${db.db_size_mb} MB (${stPct}%)</b>
+                    </div>
+                    <div class="progress-track"><div class="progress-fill ${stTone}" style="width:${Math.max(2, stPct)}%"></div></div>
+                  </div>
+                  <div class="db-metrics-strip">
+                    <div class="db-mini-stat"><span>Jadvallar</span><b>${fmtNum(db.table_count)}</b></div>
+                    <div class="db-mini-stat"><span>Qatorlar</span><b>${fmtNum(db.approx_rows)}</b></div>
+                    <div class="db-mini-stat"><span>Ulanish</span><b>${fmtNum(db.connections)}</b></div>
+                    <div class="db-mini-stat"><span>Cache Hit</span><b>${db.cache_hit_pct}%</b></div>
+                  </div>`
+                : ""
+            }
+
+            ${
+              b.primary_latency_ms != null
+                ? `<div class="sparkline-wrap" style="margin-top:8px">
+                    <div class="muted small tabular">Ping tarixi · hozir <b>${b.primary_latency_ms} ms</b></div>
+                    ${buildSparklineSvg(b.latency_history, sparkColor)}
+                  </div>`
+                : ""
+            }
+
+            ${errs.length ? `<div class="diag-error" style="margin-top:8px">${escapeHtml(errs.join(" | "))}</div>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+
+    $("monitor-bots-list").querySelectorAll(".monitor-open-bot").forEach((el) => {
+      el.addEventListener("click", () => {
+        const bot = state.bots.find((x) => x.id === el.dataset.botId);
+        if (bot) {
+          haptic("light");
+          openBotWorkspace(bot);
+        }
+      });
+    });
+
+    const incidents = data.incidents || [];
+    $("monitor-incidents-wrap").innerHTML = incidents.length
+      ? `
+        <div class="surface-card">
+          <div class="card-head">
+            <div class="card-title">Oxirgi xatoliklar / hodisalar</div>
+            <span class="pill-tag red">${incidents.length}</span>
+          </div>
+          <div class="item-list">
+            ${incidents
+              .slice(0, 8)
+              .map((inc) => {
+                const t = new Date(inc.ts * 1000).toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+                return `
+                  <div class="item-row">
+                    <div class="item-row-top">
+                      <div class="item-title">${escapeHtml(inc.bot_name)} · ${escapeHtml(inc.source)}</div>
+                      <span class="muted small tabular">${t}</span>
+                    </div>
+                    <div class="item-sub" style="color:var(--red)">${escapeHtml(inc.message)}</div>
+                  </div>`;
+              })
+              .join("")}
+          </div>
+        </div>`
+      : `
+        <div class="surface-card" style="text-align:center;padding:16px">
+          <span class="pill-tag green">Barcha tizimlarda xatolik qayd etilmagan</span>
+        </div>`;
   }
 
   function statusBadgeHtml(botId, isConfigured) {
@@ -420,6 +705,7 @@
   // ------------------------------------------------------------------
 
   function openBotWorkspace(bot) {
+    stopMonitorAutoRefresh();
     state.currentBot = bot;
     state.currentModule = null;
     state.overviewData = null;
@@ -436,6 +722,8 @@
     state.apiLastResponse = null;
 
     $("hub-view").classList.add("hidden");
+    $("server-view").classList.add("hidden");
+    $("hub-dock").classList.add("hidden");
     $("bot-view").classList.remove("hidden");
     $("nav-back-btn").classList.remove("hidden");
     $("topbar-title").textContent = bot.name;
@@ -2505,8 +2793,28 @@
   $("retry-btn").addEventListener("click", bootstrap);
   $("nav-back-btn").addEventListener("click", () => { haptic("light"); navigateBack(); });
   $("module-back-btn").addEventListener("click", () => { haptic("light"); state.currentModule = null; renderManageView(); });
-  $("health-refresh-btn").addEventListener("click", () => { haptic("light"); refreshHealth(true); });
+  $("health-refresh-btn").addEventListener("click", () => {
+    haptic("light");
+    if (!state.currentBot && state.hubTab === "server") {
+      loadServerMonitoring(true);
+    } else {
+      refreshHealth(true);
+    }
+  });
   $("config-help-btn").addEventListener("click", () => { haptic("light"); openGlobalConfigHelp(); });
+
+  $("hub-dock").querySelectorAll(".dock-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      haptic("light");
+      renderHub(btn.dataset.hubTab);
+    });
+  });
+
+  $("monitor-auto-toggle").addEventListener("change", (e) => {
+    state.monitorAuto = e.target.checked;
+    haptic("light");
+    startMonitorAutoRefresh();
+  });
 
   $("hub-filter-bar").querySelectorAll(".seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
