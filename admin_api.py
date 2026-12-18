@@ -15,6 +15,7 @@ from bot_adapters import (
     execute_bot_action,
     get_bot_overview,
     get_broadcast_recipient_ids,
+    get_hub_bot_metrics,
     search_bot_users,
     send_bot_broadcast,
 )
@@ -242,12 +243,22 @@ class AdminAPI:
                 async with session.get(probe_url, headers=headers, allow_redirects=True) as resp:
                     latency = round((time.perf_counter() - start) * 1000)
                     is_up = resp.status < 500
+                    metrics: dict[str, Any] = {}
+                    if bot.has_db and bot.has_adapter:
+                        try:
+                            db = await self._db_manager.get_for_bot(
+                                bot.id, bot.database_url, bot.use_main_db
+                            )
+                            metrics = await get_hub_bot_metrics(bot.kind, db)
+                        except Exception:
+                            logger.exception("Hub metrics failed for %s", bot.id)
                     return {
                         "bot_id": bot.id,
                         "status": "online" if is_up else "offline",
                         "http_status": resp.status,
                         "latency_ms": latency,
                         "detail": f"HTTP {resp.status}",
+                        "metrics": metrics,
                     }
             except Exception as exc:
                 latency = round((time.perf_counter() - start) * 1000)
@@ -256,6 +267,7 @@ class AdminAPI:
                     "status": "offline",
                     "latency_ms": latency,
                     "detail": str(exc)[:120],
+                    "metrics": {},
                 }
 
         if bot.has_db:
@@ -263,11 +275,18 @@ class AdminAPI:
                 db = await self._db_manager.get_for_bot(bot.id, bot.database_url, bot.use_main_db)
                 ok = await db.ping()
                 latency = round((time.perf_counter() - start) * 1000)
+                metrics: dict[str, Any] = {}
+                if ok and bot.has_adapter:
+                    try:
+                        metrics = await get_hub_bot_metrics(bot.kind, db)
+                    except Exception:
+                        logger.exception("Hub metrics failed for %s", bot.id)
                 return {
                     "bot_id": bot.id,
                     "status": "online" if ok else "offline",
                     "latency_ms": latency,
                     "detail": "Neon DB OK" if ok else "DB ping failed",
+                    "metrics": metrics,
                 }
             except Exception as exc:
                 latency = round((time.perf_counter() - start) * 1000)
@@ -276,6 +295,7 @@ class AdminAPI:
                     "status": "offline",
                     "latency_ms": latency,
                     "detail": str(exc)[:120],
+                    "metrics": {},
                 }
 
         return {
@@ -283,6 +303,7 @@ class AdminAPI:
             "status": "unconfigured",
             "latency_ms": None,
             "detail": "Manzil kiritilmagan",
+            "metrics": {},
         }
 
     async def api_bots_health(self, request: web.Request) -> web.Response:
@@ -294,10 +315,25 @@ class AdminAPI:
         results = await asyncio.gather(
             *(self._check_single_bot_health(bot) for bot in self._bots)
         )
+        health_map = {item["bot_id"]: item for item in results}
+        online_count = sum(1 for item in results if item.get("status") == "online")
+        total_users = sum(
+            int((item.get("metrics") or {}).get("users", 0)) for item in results
+        )
+        total_alerts = sum(
+            int((item.get("metrics") or {}).get("alerts", 0)) for item in results
+        )
         return web.json_response(
             {
                 "ok": True,
-                "health": {item["bot_id"]: item for item in results},
+                "health": health_map,
+                "totals": {
+                    "total_bots": len(self._bots),
+                    "configured_bots": sum(1 for b in self._bots if b.is_configured),
+                    "online_bots": online_count,
+                    "total_users": total_users,
+                    "total_alerts": total_alerts,
+                },
             }
         )
 

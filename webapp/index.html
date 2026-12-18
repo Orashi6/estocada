@@ -3,150 +3,208 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Unified Bot Admin Hub</title>
+  <title>Estocada Admin Hub</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="/admin/static/styles.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Loading Screen -->
-    <div id="loading-screen" class="center-screen">
-      <div class="spinner"></div>
-      <p class="muted">Admin panel yuklanmoqda...</p>
+    <!-- Loading Skeleton Screen -->
+    <div id="loading-screen" class="content">
+      <div class="skeleton-topbar">
+        <div class="skel skel-title"></div>
+        <div class="skel skel-circle"></div>
+      </div>
+      <div class="stats-grid" style="margin-top:16px">
+        <div class="skel skel-stat"></div>
+        <div class="skel skel-stat"></div>
+        <div class="skel skel-stat"></div>
+        <div class="skel skel-stat"></div>
+      </div>
+      <div class="skel skel-card" style="margin-top:16px"></div>
+      <div class="skel skel-card"></div>
+      <div class="skel skel-card"></div>
     </div>
 
     <!-- Error / Unauthorized Screen -->
     <div id="error-screen" class="center-screen hidden">
-      <div class="error-card">
-        <div class="error-icon">🔒</div>
+      <div class="surface-card error-card">
+        <div class="error-badge">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
         <h2 id="error-title">Kirish rad etildi</h2>
         <p id="error-message" class="muted"></p>
-        <button id="retry-btn" class="btn btn-primary">Qayta urinish</button>
+        <button id="retry-btn" class="btn btn-primary btn-full">Qayta urinish</button>
       </div>
     </div>
 
     <!-- Main Authenticated Shell -->
-    <div id="main-shell" class="hidden">
-      <!-- Top App Bar -->
+    <div id="main-shell" class="shell-stage hidden">
+      <!-- Sticky Topbar -->
       <header class="topbar">
         <div class="topbar-left">
-          <button id="nav-back-btn" class="icon-btn hidden" aria-label="Orqaga">←</button>
-          <div>
-            <h1 id="topbar-title" class="topbar-title">Bot Admin Hub</h1>
-            <div id="topbar-subtitle" class="topbar-subtitle">Barcha botlar yagona panelda</div>
+          <button id="nav-back-btn" class="icon-btn hidden" aria-label="Orqaga">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <div class="topbar-heading">
+            <h1 id="topbar-title" class="topbar-title">Admin Hub</h1>
+            <div id="topbar-subtitle" class="topbar-subtitle">Barcha botlar boshqaruvi</div>
           </div>
         </div>
         <div class="topbar-actions">
-          <button id="health-refresh-btn" class="icon-btn" title="Holatni yangilash">🔄</button>
-          <button id="config-help-btn" class="icon-btn" title="Sozlash yo'riqnomasi">⚙️</button>
+          <button id="health-refresh-btn" class="icon-btn morph-icon-btn" title="Yangilash" aria-label="Yangilash">
+            <span class="icon-slot icon-primary">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            </span>
+            <span class="icon-slot icon-done">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            </span>
+          </button>
+          <button id="config-help-btn" class="icon-btn" title="Sozlamalar" aria-label="Sozlamalar">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
         </div>
       </header>
 
       <!-- HUB VIEW -->
-      <main id="hub-view" class="content">
+      <main id="hub-view" class="content reveal-mask">
         <section class="stats-grid" id="summary-stats">
           <div class="stat-card">
-            <span class="stat-label">Ulangan botlar</span>
-            <strong class="stat-value" id="stat-configured">0 / 5</strong>
+            <div class="stat-head">
+              <span class="stat-label">Ulangan botlar</span>
+              <span class="stat-tag" id="stat-bots-ratio">0/0</span>
+            </div>
+            <strong class="stat-value" id="stat-configured">0</strong>
+            <div class="mini-bar"><div class="mini-bar-fill" id="stat-configured-bar" style="width:0%"></div></div>
           </div>
           <div class="stat-card">
-            <span class="stat-label">Online</span>
-            <strong class="stat-value text-green" id="stat-online">…</strong>
+            <div class="stat-head">
+              <span class="stat-label">Online holat</span>
+            </div>
+            <strong class="stat-value tone-green" id="stat-online">—</strong>
+            <span class="stat-sub" id="stat-online-sub">Tekshirilmoqda</span>
           </div>
           <div class="stat-card">
-            <span class="stat-label">5-Bot Userlar</span>
-            <strong class="stat-value" id="stat-users">0</strong>
+            <div class="stat-head">
+              <span class="stat-label">Barcha userlar</span>
+            </div>
+            <strong class="stat-value" id="stat-total-users">—</strong>
+            <span class="stat-sub">Barcha botlar jamlanmasi</span>
           </div>
           <div class="stat-card">
-            <span class="stat-label">24 soat faol</span>
-            <strong class="stat-value text-accent" id="stat-active">0</strong>
+            <div class="stat-head">
+              <span class="stat-label">Kutilayotgan</span>
+            </div>
+            <strong class="stat-value tone-amber" id="stat-alerts">0</strong>
+            <span class="stat-sub" id="stat-alerts-sub">Topup / buyurtma / boss</span>
           </div>
         </section>
 
-        <div class="section-header">
-          <h2>Boshqariladigan botlar</h2>
-          <span class="badge badge-muted" id="admin-badge">Admin</span>
+        <!-- Hub Filter Glide Bar -->
+        <div class="section-row">
+          <div class="segmented" id="hub-filter-bar">
+            <div class="seg-indicator" id="hub-filter-indicator"></div>
+            <button class="seg-btn active" data-filter="all">Barchasi <span class="seg-count" id="cnt-all">0</span></button>
+            <button class="seg-btn" data-filter="connected">Ulangan <span class="seg-count" id="cnt-connected">0</span></button>
+          </div>
+          <span class="admin-pill" id="admin-badge">Admin</span>
         </div>
 
         <section id="bots-grid" class="bots-grid"></section>
       </main>
 
       <!-- BOT WORKSPACE VIEW -->
-      <main id="bot-view" class="content hidden">
+      <main id="bot-view" class="content hidden reveal-mask">
         <div id="bot-banner" class="bot-banner"></div>
-        <div id="bot-tabs" class="tabs"></div>
 
-        <!-- Dedicated Bot Admin Control Panel Tab -->
+        <!-- Gliding Segmented Tab Bar -->
+        <div class="tabs-scroll">
+          <div id="bot-tabs" class="segmented segmented-tabs">
+            <div class="seg-indicator" id="bot-tabs-indicator"></div>
+          </div>
+        </div>
+
+        <!-- TAB 1: UMUMIY (Overview + Toggles + Queues) -->
         <section id="tab-overview" class="tab-panel hidden">
           <div id="overview-kpis" class="stats-grid"></div>
           <div id="overview-toggles"></div>
-          <div id="overview-special"></div>
+          <div id="overview-queues"></div>
+        </section>
 
-          <!-- User / Player Manager -->
-          <div class="card" id="overview-users-card">
-            <div class="section-header" style="margin-bottom:8px">
-              <div class="card-title" style="margin:0">👥 Foydalanuvchilar / O'yinchilar</div>
-              <button id="overview-users-refresh" class="btn btn-secondary btn-sm">🔄</button>
-            </div>
+        <!-- TAB 2: USERS / PLAYERS -->
+        <section id="tab-users" class="tab-panel hidden">
+          <div class="search-shell" id="user-search-shell">
+            <svg class="search-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input
               id="overview-user-search"
               type="search"
-              class="input"
+              class="search-input"
               placeholder="ID, @username yoki ism bo'yicha qidirish..."
             />
-            <div id="overview-users-list" class="item-list" style="margin-top:10px"></div>
+            <button id="overview-user-clear" class="search-clear hidden" aria-label="Tozalash">×</button>
           </div>
-
-          <!-- Broadcast Card -->
-          <div class="card" id="overview-broadcast-card">
-            <div class="section-header" style="margin-bottom:8px">
-              <div class="card-title" style="margin:0">📢 Broadcast (Xabar yuborish)</div>
-              <span id="broadcast-count-badge" class="badge badge-muted">…</span>
-            </div>
-            <textarea
-              id="broadcast-text-input"
-              class="input textarea"
-              rows="3"
-              placeholder="HTML formatida xabar yozing (masalan: <b>Yangilik!</b> ...)"
-            ></textarea>
-            <div class="row-actions" style="margin-top:8px">
-              <button id="broadcast-check-btn" class="btn btn-secondary btn-sm">Qabul qiluvchilar soni</button>
-              <button id="broadcast-send-btn" class="btn btn-primary btn-sm">📢 Yuborish</button>
-            </div>
-          </div>
+          <div id="overview-users-list" class="item-list"></div>
         </section>
 
-        <!-- DB Tables Tab -->
+        <!-- TAB 3: CONTROLS (Promos, Channels, Cards, Prices, Bosses, Settings) -->
+        <section id="tab-manage" class="tab-panel hidden">
+          <div id="manage-content"></div>
+        </section>
+
+        <!-- TAB 4: DB TABLES (Full Neon CRUD) -->
         <section id="tab-db" class="tab-panel hidden">
           <div id="tables-pills" class="pills-row"></div>
 
           <div class="toolbar">
-            <input
-              id="db-search-input"
-              type="search"
-              class="input"
-              placeholder="Qidiruv (ism, username, ID...)"
-            />
-            <button id="db-add-btn" class="btn btn-primary btn-sm">+ Qo'shish</button>
-            <button id="db-export-btn" class="btn btn-secondary btn-sm" title="CSV yuklab olish">CSV</button>
+            <div class="search-shell" style="flex:1;margin:0">
+              <svg class="search-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="db-search-input" type="search" class="search-input" placeholder="Jadval ichidan qidirish..." />
+            </div>
+            <button id="db-add-btn" class="btn btn-primary btn-sm">+ Qator</button>
+            <button id="db-export-btn" class="btn btn-ghost btn-sm">CSV</button>
           </div>
 
           <div id="db-meta-bar" class="meta-bar"></div>
           <div id="db-table-wrap" class="table-wrap"></div>
 
           <div id="db-pagination" class="pagination hidden">
-            <button id="db-prev-btn" class="btn btn-secondary btn-sm">← Oldingi</button>
-            <span id="db-page-info" class="muted small"></span>
-            <button id="db-next-btn" class="btn btn-secondary btn-sm">Keyingi →</button>
+            <button id="db-prev-btn" class="btn btn-ghost btn-sm">Oldingi</button>
+            <span id="db-page-info" class="muted small tabular"></span>
+            <button id="db-next-btn" class="btn btn-ghost btn-sm">Keyingi</button>
           </div>
         </section>
 
-        <!-- HTTP API Tab -->
-        <section id="tab-api" class="tab-panel hidden">
-          <div class="card">
-            <div class="card-title">Tezkor endpointlar</div>
-            <div id="api-endpoints-list" class="pills-row"></div>
+        <!-- TAB 5: BROADCAST -->
+        <section id="tab-broadcast" class="tab-panel hidden">
+          <div class="surface-card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Barcha foydalanuvchilarga xabar</div>
+                <div class="muted small">HTML teglari qo'llab-quvvatlanadi (&lt;b&gt;, &lt;i&gt;, &lt;a&gt;)</div>
+              </div>
+              <span id="broadcast-count-badge" class="pill-tag">—</span>
+            </div>
+            <textarea
+              id="broadcast-text-input"
+              class="input textarea"
+              rows="5"
+              placeholder="Xabar matnini kiriting..."
+            ></textarea>
+            <div class="broadcast-actions">
+              <button id="broadcast-check-btn" class="btn btn-ghost">Qabul qiluvchilar soni</button>
+              <button id="broadcast-send-btn" class="btn btn-primary hold-btn" data-hold-ms="1100">
+                <span class="hold-fill"></span>
+                <span class="hold-label">Ushlab turing — Yuborish</span>
+              </button>
+            </div>
+          </div>
+        </section>
 
+        <!-- OPTIONAL: HTTP API Proxy -->
+        <section id="tab-api" class="tab-panel hidden">
+          <div class="surface-card">
+            <div class="card-title" style="margin-bottom:8px">HTTP API Proxy</div>
+            <div id="api-endpoints-list" class="pills-row"></div>
             <div class="api-request-row">
               <select id="api-method-select" class="input select-method">
                 <option value="GET">GET</option>
@@ -155,59 +213,37 @@
                 <option value="PATCH">PATCH</option>
                 <option value="DELETE">DELETE</option>
               </select>
-              <input
-                id="api-path-input"
-                type="text"
-                class="input"
-                placeholder="/api/users"
-                value="/api/stats"
-              />
+              <input id="api-path-input" type="text" class="input" placeholder="/api/stats" value="/api/stats" />
               <button id="api-send-btn" class="btn btn-primary btn-sm">Yuborish</button>
             </div>
-
-            <div id="api-body-wrap" class="api-body-wrap hidden">
+            <div id="api-body-wrap" class="hidden" style="margin-top:10px">
               <label class="field-label">JSON Body</label>
-              <textarea
-                id="api-body-input"
-                class="input textarea"
-                rows="4"
-                placeholder='{"key": "value"}'
-              ></textarea>
+              <textarea id="api-body-input" class="input textarea" rows="4" placeholder='{"key": "value"}'></textarea>
             </div>
           </div>
-
-          <div id="api-result-card" class="card hidden">
-            <div class="result-header">
-              <div class="result-badges">
-                <span id="api-status-badge" class="badge"></span>
-                <span id="api-latency-badge" class="badge badge-muted"></span>
+          <div id="api-result-card" class="surface-card hidden">
+            <div class="card-head">
+              <div class="row-actions">
+                <span id="api-status-badge" class="pill-tag"></span>
+                <span id="api-latency-badge" class="pill-tag"></span>
               </div>
-              <div class="view-toggle">
-                <button id="api-view-table-btn" class="mini-tab active">Jadval</button>
-                <button id="api-view-json-btn" class="mini-tab">JSON</button>
+              <div class="row-actions">
+                <button id="api-view-table-btn" class="btn btn-ghost btn-xs active-chip">Jadval</button>
+                <button id="api-view-json-btn" class="btn btn-ghost btn-xs">JSON</button>
               </div>
             </div>
-            <input
-              id="api-filter-input"
-              type="search"
-              class="input hidden"
-              placeholder="Natijalar ichidan qidirish..."
-            />
             <div id="api-result-body"></div>
           </div>
         </section>
 
-        <!-- Embedded Admin Panel Link Tab -->
+        <!-- OPTIONAL: Embedded Admin Link -->
         <section id="tab-embed" class="tab-panel hidden">
           <div class="embed-toolbar">
             <span id="embed-url-label" class="muted small truncate"></span>
-            <div class="embed-actions">
-              <button id="embed-reload-btn" class="btn btn-secondary btn-sm">🔄</button>
-              <button id="embed-open-btn" class="btn btn-primary btn-sm">↗️ Ochish</button>
+            <div class="row-actions">
+              <button id="embed-reload-btn" class="btn btn-ghost btn-sm">Yangilash</button>
+              <button id="embed-open-btn" class="btn btn-primary btn-sm">Brauzerda ochish</button>
             </div>
-          </div>
-          <div class="embed-notice muted small">
-            Agar tashqi sayt iframe'ni bloklasa, yuqoridagi <b>"↗️ Ochish"</b> tugmasini bosing.
           </div>
           <iframe
             id="embed-iframe"
@@ -217,27 +253,30 @@
           ></iframe>
         </section>
 
-        <!-- Setup Guide -->
+        <!-- Setup Guide (when unconfigured) -->
         <section id="tab-setup" class="tab-panel hidden">
-          <div class="card setup-card" id="setup-guide-content"></div>
+          <div class="surface-card" id="setup-guide-content"></div>
         </section>
       </main>
     </div>
 
-    <!-- Modal (Row Editor / Action Prompt / Config Help) -->
+    <!-- Staged Focus Modal Sheet -->
     <div id="modal-backdrop" class="modal-backdrop hidden">
-      <div class="modal-sheet">
+      <div class="modal-sheet" role="dialog" aria-modal="true">
+        <div class="modal-handle"></div>
         <div class="modal-header">
           <h3 id="modal-title">Tafsilotlar</h3>
-          <button id="modal-close-btn" class="icon-btn">✕</button>
+          <button id="modal-close-btn" class="icon-btn icon-btn-sm" aria-label="Yopish">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
         <div id="modal-body" class="modal-body"></div>
         <div id="modal-footer" class="modal-footer"></div>
       </div>
     </div>
 
-    <!-- Toast -->
-    <div id="toast" class="toast hidden"></div>
+    <!-- Crisp Floating Toast -->
+    <div id="toast" class="toast hidden" role="status"></div>
   </div>
 
   <script src="/admin/static/app.js"></script>

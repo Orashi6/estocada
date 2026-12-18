@@ -329,6 +329,20 @@ def load_managed_bots() -> list[ManagedBot]:
 
         endpoints = _default_endpoints_if_api(api_url, endpoints)
 
+        # Skip empty reserve slot 4 unless explicitly configured via env or bots.json
+        has_any_slot4_config = any(
+            [
+                os.getenv("BOT4_NAME", "").strip(),
+                admin_url,
+                api_url,
+                database_url,
+                use_main_db,
+                bool(ov),
+            ]
+        )
+        if slot == 4 and not has_any_slot4_config:
+            continue
+
         bots.append(
             ManagedBot(
                 id=bot_id,

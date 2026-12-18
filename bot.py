@@ -56,7 +56,13 @@ async def main() -> None:
         raise RuntimeError("DATABASE_URL environment variable is required.")
 
     db = Database(database_url, init_block_users=True)
-    await db.connect()
+    try:
+        await db.connect()
+    except Exception as exc:
+        logger.error(
+            "Asosiy Neon DB ga ulanib bo'lmadi (bot va qolgan botlar Mini App'i ishlashda davom etadi): %s",
+            exc,
+        )
     db_manager = DatabaseManager(db)
 
     managed_bots = load_managed_bots()

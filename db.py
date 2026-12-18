@@ -166,16 +166,27 @@ class Database:
         self._pool = await asyncpg.create_pool(
             dsn=dsn,
             ssl=ssl_context,
-            min_size=1,
+            # min_size=0 lets Neon Serverless auto-suspend when idle (saves Free Tier CU-hours!)
+            min_size=0,
             max_size=5,
             command_timeout=30,
-            max_inactive_connection_lifetime=60,
+            max_inactive_connection_lifetime=30,
             # Required for Neon pooled connections (PgBouncer transaction pooling)
             statement_cache_size=0,
         )
         if self._init_block_users:
             await self.init_schema()
         logger.info("Connected to PostgreSQL (init_block_users=%s).", self._init_block_users)
+
+    async def ensure_connected(self) -> bool:
+        if self._pool is not None:
+            return True
+        try:
+            await self.connect()
+            return True
+        except Exception as exc:
+            logger.warning("Database reconnect failed: %s", exc)
+            return False
 
     async def init_schema(self) -> None:
         if self._pool is None:
@@ -559,6 +570,8 @@ class DatabaseManager:
 
     async def get_for_bot(self, bot_id: str, database_url: str, use_main_db: bool) -> Database:
         if use_main_db and not database_url:
+            if not await self.main_db.ensure_connected():
+                raise RuntimeError("Asosiy Neon DB ulanmagan (kvota yoki ulanish xatosi).")
             return self.main_db
         if not database_url:
             raise ValueError(f"{bot_id} uchun database_url ulanmagan.")
