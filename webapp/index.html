@@ -60,7 +60,7 @@
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
             </span>
           </button>
-          <button id="config-help-btn" class="icon-btn" title="Sozlamalar" aria-label="Sozlamalar">
+          <button id="config-help-btn" class="icon-btn" title="Botlar holati" aria-label="Botlar holati">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
         </div>
@@ -96,7 +96,7 @@
               <span class="stat-label">Kutilayotgan</span>
             </div>
             <strong class="stat-value tone-amber" id="stat-alerts">0</strong>
-            <span class="stat-sub" id="stat-alerts-sub">Topup / buyurtma / boss</span>
+            <span class="stat-sub" id="stat-alerts-sub">Navbat va ogohlantirish</span>
           </div>
         </section>
 
@@ -114,19 +114,13 @@
       </main>
 
       <!-- BOT WORKSPACE VIEW -->
-      <main id="bot-view" class="content hidden reveal-mask">
+      <main id="bot-view" class="content content-with-dock hidden reveal-mask">
         <div id="bot-banner" class="bot-banner"></div>
 
-        <!-- Gliding Segmented Tab Bar -->
-        <div class="tabs-scroll">
-          <div id="bot-tabs" class="segmented segmented-tabs">
-            <div class="seg-indicator" id="bot-tabs-indicator"></div>
-          </div>
-        </div>
-
-        <!-- TAB 1: UMUMIY (Overview + Toggles + Queues) -->
+        <!-- TAB 1: UMUMIY (Executive Overview + Quick Jumps) -->
         <section id="tab-overview" class="tab-panel hidden">
           <div id="overview-kpis" class="stats-grid"></div>
+          <div id="overview-quick-modules"></div>
           <div id="overview-toggles"></div>
           <div id="overview-queues"></div>
         </section>
@@ -143,15 +137,35 @@
             />
             <button id="overview-user-clear" class="search-clear hidden" aria-label="Tozalash">×</button>
           </div>
+          <div id="user-filter-pills" class="pills-row"></div>
           <div id="overview-users-list" class="item-list"></div>
         </section>
 
-        <!-- TAB 3: CONTROLS (Promos, Channels, Cards, Prices, Bosses, Settings) -->
+        <!-- TAB 3: BO'LIMLAR (Dedicated Per-Section Hub + Sub-Section Screen) -->
         <section id="tab-manage" class="tab-panel hidden">
-          <div id="manage-content"></div>
+          <!-- Module Selector Grid -->
+          <div id="module-grid-view">
+            <div class="section-caption muted small" style="margin-bottom:10px">
+              Boshqarish uchun kerakli bo'limni tanlang
+            </div>
+            <div id="module-grid" class="module-grid"></div>
+          </div>
+
+          <!-- Dedicated Single Module Detail View -->
+          <div id="module-detail-view" class="hidden reveal-mask">
+            <div class="module-header-bar">
+              <button id="module-back-btn" class="btn btn-ghost btn-sm">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+                <span>Bo'limlar</span>
+              </button>
+              <div class="module-header-title truncate" id="module-detail-title"></div>
+              <div id="module-header-cta"></div>
+            </div>
+            <div id="module-detail-body"></div>
+          </div>
         </section>
 
-        <!-- TAB 4: DB TABLES (Full Neon CRUD) -->
+        <!-- TAB 4: DB TABLES (Full Neon Studio) -->
         <section id="tab-db" class="tab-panel hidden">
           <div id="tables-pills" class="pills-row"></div>
 
@@ -174,13 +188,13 @@
           </div>
         </section>
 
-        <!-- TAB 5: BROADCAST -->
+        <!-- TAB 5: BROADCAST STUDIO -->
         <section id="tab-broadcast" class="tab-panel hidden">
           <div class="surface-card">
             <div class="card-head">
               <div>
-                <div class="card-title">Barcha foydalanuvchilarga xabar</div>
-                <div class="muted small">HTML teglari qo'llab-quvvatlanadi (&lt;b&gt;, &lt;i&gt;, &lt;a&gt;)</div>
+                <div class="card-title">Broadcast Studio</div>
+                <div class="muted small">HTML teglari: &lt;b&gt;, &lt;i&gt;, &lt;code&gt;, &lt;a href="..."&gt;</div>
               </div>
               <span id="broadcast-count-badge" class="pill-tag">—</span>
             </div>
@@ -190,8 +204,14 @@
               rows="5"
               placeholder="Xabar matnini kiriting..."
             ></textarea>
+
+            <div class="preview-box hidden" id="broadcast-preview-box">
+              <div class="preview-label">Telegram ko'rinishi (Live Preview)</div>
+              <div class="tg-bubble" id="broadcast-preview-body"></div>
+            </div>
+
             <div class="broadcast-actions">
-              <button id="broadcast-check-btn" class="btn btn-ghost">Qabul qiluvchilar soni</button>
+              <button id="broadcast-check-btn" class="btn btn-ghost">Auditoriya soni</button>
               <button id="broadcast-send-btn" class="btn btn-primary hold-btn" data-hold-ms="1100">
                 <span class="hold-fill"></span>
                 <span class="hold-label">Ushlab turing — Yuborish</span>
@@ -258,6 +278,9 @@
           <div class="surface-card" id="setup-guide-content"></div>
         </section>
       </main>
+
+      <!-- Thumb-Zone Floating Bottom Dock (Fitts's Law) -->
+      <nav id="bot-dock" class="bot-dock hidden" aria-label="Bot navigatsiyasi"></nav>
     </div>
 
     <!-- Staged Focus Modal Sheet -->

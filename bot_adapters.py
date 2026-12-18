@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import logging
 import time
 from typing import Any
@@ -35,10 +36,11 @@ async def get_hub_bot_metrics(kind: str, db: Database) -> dict[str, Any]:
             maint = await conn.fetchval(
                 "SELECT value FROM bot_settings WHERE key = 'maintenance_mode';"
             )
+            is_maint = str(maint or "0") in ("1", "true", "True")
             return {
                 "users": users,
-                "alerts": 1 if str(maint or "0") in ("1", "true", "True") else 0,
-                "alert_label": "Texnik ishlar" if str(maint or "0") in ("1", "true", "True") else "",
+                "alerts": 1 if is_maint else 0,
+                "alert_label": "Texnik ishlar" if is_maint else "",
                 "subtitle_metric": f"{users:,} o'yinchi · {clans} klan".replace(",", " "),
             }
 
@@ -98,19 +100,23 @@ async def get_hub_bot_metrics(kind: str, db: Database) -> dict[str, Any]:
                 "subtitle_metric": f"{users:,} user · {active_24h} faol (24s)".replace(",", " "),
             }
 
-    return {"users": 0, "alerts": 0, "alert_label": "", "subtitle_metric": ""}
+    return {"users": 0, "alerts": 0, "subtitle_metric": ""}
 
 
 # ======================================================================
-# XON MAFIA ADAPTER (Full Control)
+# XON MAFIA ADAPTER (Full Admin Panel Parity)
 # ======================================================================
 
 XM_EDITABLE_SETTINGS = [
     ("welcome_coin", "Welcome Coin bonusi"),
-    ("exchange_buy_coin", "Olmos kursi (Coin)"),
-    ("exchange_daily_limit_olmos", "Kunlik almashish limiti"),
-    ("transfer_limit_coin", "Kunlik o'tkazma limiti"),
+    ("welcome_olmos", "Welcome Olmos bonusi"),
+    ("exchange_buy_coin", "Olmos sotib olish kursi (Coin)"),
+    ("exchange_sell_coin", "Olmos sotish kursi (Coin)"),
+    ("exchange_daily_limit_olmos", "Kunlik almashish limiti (Olmos)"),
+    ("transfer_limit_coin", "Kunlik o'tkazma limiti (Coin)"),
+    ("transfer_limit_olmos", "Kunlik o'tkazma limiti (Olmos)"),
     ("vip_price_olmos", "VIP narxi (Olmos)"),
+    ("admin_log_chat", "Admin log chat ID"),
 ]
 
 
@@ -146,7 +152,7 @@ async def xon_mafia_overview(db: Database) -> dict[str, Any]:
         promos = _clean_rows(
             await conn.fetch(
                 "SELECT code, coin, olmos, max_uses, used_count, created_at "
-                "FROM promo_codes ORDER BY created_at DESC LIMIT 20;"
+                "FROM promo_codes ORDER BY created_at DESC LIMIT 25;"
             )
         )
         channels = _clean_rows(
@@ -162,20 +168,40 @@ async def xon_mafia_overview(db: Database) -> dict[str, Any]:
             )
         )
         clans = _clean_rows(
-            await conn.fetch("SELECT id, name, tag FROM clans ORDER BY id DESC LIMIT 15;")
+            await conn.fetch("SELECT id, name, tag FROM clans ORDER BY id DESC LIMIT 20;")
         )
         recent_payments = _clean_rows(
             await conn.fetch(
                 "SELECT id, user_id, olmos, stars, created_at "
-                "FROM star_payments ORDER BY id DESC LIMIT 12;"
+                "FROM star_payments ORDER BY id DESC LIMIT 15;"
             )
         )
         audit_logs = _clean_rows(
             await conn.fetch(
                 "SELECT id, admin_id, action, target, details, created_at "
-                "FROM admin_audit_logs ORDER BY id DESC LIMIT 12;"
+                "FROM admin_audit_logs ORDER BY id DESC LIMIT 15;"
             )
         )
+
+    star_packages: list[dict[str, Any]] = []
+    raw_sp = settings.get("star_packages", "")
+    if raw_sp:
+        try:
+            parsed_sp = json.loads(raw_sp)
+            if isinstance(parsed_sp, list):
+                star_packages = parsed_sp
+        except json.JSONDecodeError:
+            pass
+
+    custom_prices: dict[str, Any] = {}
+    raw_cp = settings.get("custom_prices", "")
+    if raw_cp:
+        try:
+            parsed_cp = json.loads(raw_cp)
+            if isinstance(parsed_cp, dict):
+                custom_prices = parsed_cp
+        except json.JSONDecodeError:
+            pass
 
     economy_settings = [
         {"key": k, "label": lbl, "value": settings.get(k, "")}
@@ -215,6 +241,8 @@ async def xon_mafia_overview(db: Database) -> dict[str, Any]:
             },
         ],
         "economy_settings": economy_settings,
+        "star_packages": star_packages,
+        "custom_prices": custom_prices,
         "promos": promos,
         "channels": channels,
         "sub_admins": sub_admins,
@@ -231,7 +259,7 @@ async def xon_mafia_search_users(db: Database, query: str, limit: int = 25) -> l
         if q:
             rows = await conn.fetch(
                 """
-                SELECT user_id, username, full_name, xon_coin, olmos,
+                SELECT user_id, username, full_name, xon_coin, olmos, active_hero_id,
                        games_played, wins, kills, daily_streak, is_banned, created_at
                 FROM users
                 WHERE CAST(user_id AS TEXT) ILIKE $1
@@ -246,7 +274,7 @@ async def xon_mafia_search_users(db: Database, query: str, limit: int = 25) -> l
         else:
             rows = await conn.fetch(
                 """
-                SELECT user_id, username, full_name, xon_coin, olmos,
+                SELECT user_id, username, full_name, xon_coin, olmos, active_hero_id,
                        games_played, wins, kills, daily_streak, is_banned, created_at
                 FROM users
                 ORDER BY olmos DESC, xon_coin DESC
@@ -291,6 +319,58 @@ async def xon_mafia_action(db: Database, action: str, payload: dict[str, Any]) -
             )
             return {"message": f"{key} = {val} saqlandi"}
 
+        if action == "upsert_star_package":
+            olmos = max(1, int(payload["olmos"]))
+            stars = max(1, int(payload["stars"]))
+            raw = await conn.fetchval(
+                "SELECT value FROM bot_settings WHERE key = 'star_packages';"
+            )
+            pkgs: list[dict[str, int]] = []
+            if raw:
+                try:
+                    loaded = json.loads(raw)
+                    if isinstance(loaded, list):
+                        pkgs = [p for p in loaded if isinstance(p, dict)]
+                except json.JSONDecodeError:
+                    pkgs = []
+            pkgs = [p for p in pkgs if int(p.get("olmos", 0)) != olmos]
+            pkgs.append({"olmos": olmos, "stars": stars})
+            pkgs.sort(key=lambda p: int(p.get("olmos", 0)))
+            await conn.execute(
+                """
+                INSERT INTO bot_settings (key, value) VALUES ('star_packages', $1)
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+                """,
+                json.dumps(pkgs),
+            )
+            return {"message": f"{olmos} Olmos = {stars} Stars saqlandi"}
+
+        if action == "delete_star_package":
+            olmos = int(payload["olmos"])
+            raw = await conn.fetchval(
+                "SELECT value FROM bot_settings WHERE key = 'star_packages';"
+            )
+            pkgs = []
+            if raw:
+                try:
+                    loaded = json.loads(raw)
+                    if isinstance(loaded, list):
+                        pkgs = [p for p in loaded if int(p.get("olmos", 0)) != olmos]
+                except json.JSONDecodeError:
+                    pkgs = []
+            await conn.execute(
+                """
+                INSERT INTO bot_settings (key, value) VALUES ('star_packages', $1)
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+                """,
+                json.dumps(pkgs),
+            )
+            return {"message": f"{olmos} Olmos paketi o'chirildi"}
+
+        if action == "reset_custom_prices":
+            await conn.execute("DELETE FROM bot_settings WHERE key = 'custom_prices';")
+            return {"message": "Barcha maxsus narxlar standart holatga qaytarildi"}
+
         if action == "adjust_balance":
             user_id = int(payload["user_id"])
             mode = str(payload.get("mode", "delta"))
@@ -325,6 +405,45 @@ async def xon_mafia_action(db: Database, action: str, payload: dict[str, Any]) -
             if not row:
                 raise LookupError("O'yinchi topilmadi.")
             return {"message": "Balans saqlandi", "user": _clean_row(row)}
+
+        if action == "give_hero":
+            user_id = int(payload["user_id"])
+            hero_id = str(payload.get("hero_id", "")).strip()
+            if not hero_id:
+                raise ValueError("Hero ID bo'sh bo'lmasligi kerak.")
+            now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+            await conn.execute(
+                """
+                INSERT INTO user_heroes (user_id, hero_id, level, xp, acquired_at)
+                VALUES ($1, $2, 1, 0, $3)
+                ON CONFLICT (user_id, hero_id) DO NOTHING;
+                """,
+                user_id,
+                hero_id,
+                now_iso,
+            )
+            await conn.execute(
+                "UPDATE users SET active_hero_id = $2 WHERE user_id = $1;",
+                user_id,
+                hero_id,
+            )
+            return {"message": f"Geroy berildi: {hero_id}"}
+
+        if action == "reset_user_stats":
+            user_id = int(payload["user_id"])
+            row = await conn.fetchrow(
+                """
+                UPDATE users
+                SET games_played = 0, wins = 0, kills = 0,
+                    total_damage_dealt = 0, total_damage_blocked = 0, daily_streak = 0
+                WHERE user_id = $1
+                RETURNING user_id;
+                """,
+                user_id,
+            )
+            if not row:
+                raise LookupError("O'yinchi topilmadi.")
+            return {"message": "O'yinchi statistikasi nolga tushirildi"}
 
         if action == "toggle_ban":
             user_id = int(payload["user_id"])
@@ -427,8 +546,32 @@ async def xon_mafia_action(db: Database, action: str, payload: dict[str, Any]) -
 
 
 # ======================================================================
-# GIFTILOLISHBOT ADAPTER (Full Control)
+# GIFTILOLISHBOT ADAPTER (Full Admin Panel Parity)
 # ======================================================================
+
+GB_TOGGLES = [
+    ("maintenance", "Texnik ishlar (Maintenance)", "Foydalanuvchilarga vaqtincha yopish", "0"),
+    ("fsub_bot", "Botda majburiy obuna", "Start bosganda kanallarni tekshirish", "1"),
+    ("fsub_ref", "Referalda majburiy obuna", "Referal bonusidan oldin obuna tekshiruvi", "1"),
+    ("cashback_on", "Cashback tizimi", "Buyurtmalardan cashback hisoblash", "1"),
+    ("auto_report_on", "Kunlik avto-hisobot", "Adminlarga avtomatik hisobot yuborish", "1"),
+    ("auto_top_ch_on", "Avto top kanal", "Kanalga reyting postlarini chiqarish", "0"),
+    ("ch_comment", "Buyurtma izohi (kanal)", "Buyurtma kanalida izohni ko'rsatish", "1"),
+    ("ch_mask", "Foydalanuvchi maskalash", "Kanalda username/ismni yashirish", "1"),
+    ("contest_public", "Ommaviy konkurslar", "Konkurslarni hamma uchun ochiq qilish", "1"),
+    ("contest_purge", "Eski konkurs tozalash", "Tugagan konkurslarni avtomatik tozalash", "0"),
+]
+
+GB_VALUE_SETTINGS = [
+    ("topup_min", "Minimal to'ldirish (so'm)"),
+    ("ref_bonus", "Referal bonusi (so'm)"),
+    ("low_stars_warn", "Kam Stars ogohlantirishi"),
+    ("vip_daily_stars_limit", "VIP kunlik Stars limiti"),
+    ("cashback_mode", "Cashback rejimi (tier/fixed)"),
+    ("support_username", "Support @username"),
+    ("order_channel", "Buyurtma kanali ID"),
+]
+
 
 async def giftbot_overview(db: Database) -> dict[str, Any]:
     assert db._pool is not None
@@ -491,7 +634,7 @@ async def giftbot_overview(db: Database) -> dict[str, Any]:
         promos = _clean_rows(
             await conn.fetch(
                 "SELECT id, code, kind, value, max_uses, used_count, active "
-                "FROM promocodes ORDER BY id DESC LIMIT 20;"
+                "FROM promocodes ORDER BY id DESC LIMIT 25;"
             )
         )
         prices = _clean_rows(
@@ -507,11 +650,44 @@ async def giftbot_overview(db: Database) -> dict[str, Any]:
             )
         )
         bad_words = _clean_rows(
-            await conn.fetch("SELECT id, word FROM bad_words ORDER BY id DESC LIMIT 30;")
+            await conn.fetch("SELECT id, word FROM bad_words ORDER BY id DESC LIMIT 35;")
         )
         cashback_tiers = _clean_rows(
-            await conn.fetch("SELECT id, threshold, percent FROM cashback_tiers ORDER BY threshold ASC;")
+            await conn.fetch(
+                "SELECT id, threshold, percent FROM cashback_tiers ORDER BY threshold ASC;"
+            )
         )
+        # Never select userbots.session (contains private Telethon session string!)
+        userbots = _clean_rows(
+            await conn.fetch(
+                "SELECT id, name, username, active FROM userbots ORDER BY id ASC;"
+            )
+        )
+        contests = _clean_rows(
+            await conn.fetch(
+                "SELECT id, chat_title, winners, start_ts FROM contests ORDER BY id DESC LIMIT 12;"
+            )
+        )
+        admin_logs = _clean_rows(
+            await conn.fetch(
+                "SELECT id, admin_id, action, target, details, created "
+                "FROM admin_logs ORDER BY id DESC LIMIT 15;"
+            )
+        )
+
+    toggles = [
+        {
+            "key": k,
+            "label": lbl,
+            "desc": desc,
+            "value": settings.get(k, default) == "1",
+        }
+        for k, lbl, desc, default in GB_TOGGLES
+    ]
+    value_settings = [
+        {"key": k, "label": lbl, "value": settings.get(k, "")}
+        for k, lbl in GB_VALUE_SETTINGS
+    ]
 
     return {
         "kind": "giftolishbot",
@@ -525,14 +701,8 @@ async def giftbot_overview(db: Database) -> dict[str, Any]:
             {"label": "Jami buyurtmalar", "value": int(o["total_orders"] or 0)},
             {"label": "Bloklanganlar", "value": blocked_count, "tone": "red"},
         ],
-        "toggles": [
-            {
-                "key": "maintenance",
-                "label": "Texnik ishlar (Maintenance)",
-                "desc": "Foydalanuvchilarga vaqtincha yopish",
-                "value": settings.get("maintenance", "0") == "1",
-            },
-        ],
+        "toggles": toggles,
+        "value_settings": value_settings,
         "pending_topups": pending_topups,
         "pending_orders": pending_orders,
         "promos": promos,
@@ -541,6 +711,9 @@ async def giftbot_overview(db: Database) -> dict[str, Any]:
         "channels": channels,
         "bad_words": bad_words,
         "cashback_tiers": cashback_tiers,
+        "userbots": userbots,
+        "contests": contests,
+        "admin_logs": admin_logs,
     }
 
 
@@ -591,7 +764,8 @@ async def giftbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
     async with db._pool.acquire() as conn:
         if action == "toggle_setting":
             key = str(payload.get("key", "")).strip()
-            if key not in ("maintenance",):
+            allowed_toggles = {k for k, _, _, _ in GB_TOGGLES}
+            if key not in allowed_toggles:
                 raise ValueError("Ruxsat etilmagan sozlama kaliti.")
             val = "1" if bool(payload.get("value")) else "0"
             await conn.execute(
@@ -602,7 +776,23 @@ async def giftbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
                 key,
                 val,
             )
-            return {"message": "Sozlama saqlandi"}
+            return {"message": f"{key} yangilandi"}
+
+        if action == "set_setting":
+            key = str(payload.get("key", "")).strip()
+            allowed_vals = {k for k, _ in GB_VALUE_SETTINGS}
+            if key not in allowed_vals:
+                raise ValueError("Ruxsat etilmagan sozlama kaliti.")
+            val = str(payload.get("value", "")).strip()
+            await conn.execute(
+                """
+                INSERT INTO settings (key, value) VALUES ($1, $2)
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+                """,
+                key,
+                val,
+            )
+            return {"message": f"{key} = {val} saqlandi"}
 
         if action == "adjust_balance":
             tg_id = int(payload["tg_id"])
@@ -736,6 +926,36 @@ async def giftbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
             await conn.execute("DELETE FROM prices WHERE stars = $1;", stars)
             return {"message": f"{stars} Stars narxi o'chirildi"}
 
+        if action == "upsert_cashback_tier":
+            threshold = max(1, int(payload["threshold"]))
+            percent = max(1, min(50, int(payload["percent"])))
+            await conn.execute(
+                """
+                INSERT INTO cashback_tiers (threshold, percent, created) VALUES ($1, $2, $3)
+                ON CONFLICT (threshold) DO UPDATE SET percent = EXCLUDED.percent;
+                """,
+                threshold,
+                percent,
+                int(time.time()),
+            )
+            return {"message": f"Cashback tier saqlandi: {threshold} -> {percent}%"}
+
+        if action == "delete_cashback_tier":
+            tier_id = int(payload["id"])
+            await conn.execute("DELETE FROM cashback_tiers WHERE id = $1;", tier_id)
+            return {"message": "Cashback darajasi o'chirildi"}
+
+        if action == "toggle_userbot":
+            ub_id = int(payload["id"])
+            active = bool(payload.get("active"))
+            await conn.execute("UPDATE userbots SET active = $2 WHERE id = $1;", ub_id, active)
+            return {"message": "Userbot holati yangilandi"}
+
+        if action == "delete_contest":
+            cid = int(payload["id"])
+            await conn.execute("DELETE FROM contests WHERE id = $1;", cid)
+            return {"message": f"Konkurs #{cid} o'chirildi"}
+
         if action == "add_card":
             number = str(payload.get("number", "")).strip()
             if not number:
@@ -799,9 +1019,9 @@ async def giftbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
             code = str(payload.get("code", "")).strip().upper()
             if not code:
                 raise ValueError("Promokod bo'sh bo'lmasligi kerak.")
-            kind = str(payload.get("kind", "balance")).strip().lower()
-            if kind not in ("balance", "discount"):
-                kind = "balance"
+            kind = str(payload.get("kind", "money")).strip().lower()
+            if kind not in ("money", "discount", "balance"):
+                kind = "money"
             value = max(1, int(payload.get("value", 1000)))
             max_uses = max(0, int(payload.get("max_uses", 10)))
             await conn.execute(
@@ -821,6 +1041,12 @@ async def giftbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
                 int(time.time()),
             )
             return {"message": f"Promokod yaratildi: {code}"}
+
+        if action == "toggle_promo":
+            promo_id = int(payload["promo_id"])
+            active = bool(payload.get("active"))
+            await conn.execute("UPDATE promocodes SET active = $2 WHERE id = $1;", promo_id, active)
+            return {"message": "Promokod holati yangilandi"}
 
         if action == "delete_promo":
             promo_id = int(payload["promo_id"])
@@ -847,8 +1073,18 @@ async def giftbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
 
 
 # ======================================================================
-# DEULXDUELBOT ADAPTER (Full Control)
+# DEULXDUELBOT ADAPTER (Full Admin Panel Parity)
 # ======================================================================
+
+DB_TOGGLE_KEYS = [
+    ("maintenance_mode", "Texnik ishlar (Maintenance)", "Botni vaqtincha yopish"),
+    ("miniapp_enabled", "Mini App yoqilgan", "DuelBot ichki web ilovasi"),
+    ("force_sub_enabled", "Majburiy obuna (FSub)", "Kanallarga obunani tekshirish"),
+    ("boss_enabled", "World Boss rejimi", "Global bosslarga hujum qilish"),
+    ("qala_enabled", "Qal'a (Castle) rejimi", "Qal'a qurish va reydlar"),
+    ("rob_enabled", "O'g'irlik (Rob) rejimi", "O'yinchilardan coin o'g'irlash"),
+]
+
 
 async def duelbot_overview(db: Database) -> dict[str, Any]:
     assert db._pool is not None
@@ -859,7 +1095,7 @@ async def duelbot_overview(db: Database) -> dict[str, Any]:
                 COUNT(*)::BIGINT AS total_profiles,
                 COUNT(*) FILTER (WHERE COALESCE(started_bot, FALSE) = TRUE)::BIGINT AS started_users,
                 COUNT(*) FILTER (WHERE COALESCE(is_banned, FALSE) = TRUE)::BIGINT AS banned_users,
-                COALESCE(SUM(wins), 0)::BIGINT AS total_wins
+                COALESCE(SUM(coins), 0)::BIGINT AS total_coins
             FROM user_profiles;
             """
         )
@@ -889,9 +1125,12 @@ async def duelbot_overview(db: Database) -> dict[str, Any]:
                 """
             )
         )
-        settings = _clean_rows(
-            await conn.fetch("SELECT key, value FROM bot_settings ORDER BY key ASC;")
-        )
+        settings_rows = await conn.fetch("SELECT key, value FROM bot_settings ORDER BY key ASC;")
+        settings_map = {str(r["key"]): int(r["value"]) for r in settings_rows}
+        settings_list = _clean_rows(settings_rows)
+
+        kv_rows = _clean_rows(await conn.fetch("SELECT key, val FROM bot_kv ORDER BY key ASC;"))
+
         top_castles = _clean_rows(
             await conn.fetch(
                 """
@@ -911,24 +1150,38 @@ async def duelbot_overview(db: Database) -> dict[str, Any]:
         recent_payments = _clean_rows(
             await conn.fetch(
                 "SELECT id, user_id, full_name, item_key, amount, created_at "
-                "FROM star_payments ORDER BY id DESC LIMIT 12;"
+                "FROM star_payments ORDER BY id DESC LIMIT 15;"
             )
         )
+
+    toggle_key_set = {k for k, _, _ in DB_TOGGLE_KEYS}
+    toggles = [
+        {
+            "key": k,
+            "label": lbl,
+            "desc": desc,
+            "value": bool(settings_map.get(k, 0)),
+        }
+        for k, lbl, desc in DB_TOGGLE_KEYS
+    ]
+    numeric_settings = [s for s in settings_list if s["key"] not in toggle_key_set]
 
     return {
         "kind": "duelbot",
         "kpis": [
             {"label": "Profillar", "value": int(u["total_profiles"] or 0)},
             {"label": "Bot userlari", "value": int(u["started_users"] or 0), "tone": "accent"},
+            {"label": "Jami Coinlar", "value": int(u["total_coins"] or 0)},
             {"label": "Jami duellar", "value": duels_count},
             {"label": "Qal'alar", "value": castles_count},
             {"label": "Jamoalar", "value": teams_count},
             {"label": "Stars tushum", "value": int(stars_row["total_stars"] or 0), "tone": "green"},
             {"label": "Banlar", "value": int(u["banned_users"] or 0), "tone": "red"},
-            {"label": "FSub kanallar", "value": len(fsub_channels)},
         ],
+        "toggles": toggles,
         "bosses": bosses,
-        "settings": settings,
+        "settings": numeric_settings,
+        "kv_settings": kv_rows,
         "channels": fsub_channels,
         "top_castles": top_castles,
         "top_teams": top_teams,
@@ -944,15 +1197,20 @@ async def duelbot_search_users(db: Database, query: str, limit: int = 25) -> lis
             rows = await conn.fetch(
                 """
                 SELECT user_id, name, username, avg_score, season_points, rank_title,
+                       COALESCE(coins, 0) AS coins,
                        wins, losses, draws,
                        COALESCE(streak_shields, 0) AS streak_shields,
                        COALESCE(custom_title, '') AS custom_title,
+                       COALESCE(vip_boost_until, 0) AS vip_boost_until,
+                       COALESCE(mega_boost_until, 0) AS mega_boost_until,
+                       COALESCE(gold_until, 0) AS gold_until,
+                       COALESCE(season_x2_until, 0) AS season_x2_until,
                        COALESCE(is_banned, FALSE) AS is_banned
                 FROM user_profiles
                 WHERE CAST(user_id AS TEXT) ILIKE $1
                    OR COALESCE(username, '') ILIKE $1
                    OR COALESCE(name, '') ILIKE $1
-                ORDER BY season_points DESC, avg_score DESC
+                ORDER BY season_points DESC, coins DESC
                 LIMIT $2;
                 """,
                 f"%{q}%",
@@ -962,12 +1220,17 @@ async def duelbot_search_users(db: Database, query: str, limit: int = 25) -> lis
             rows = await conn.fetch(
                 """
                 SELECT user_id, name, username, avg_score, season_points, rank_title,
+                       COALESCE(coins, 0) AS coins,
                        wins, losses, draws,
                        COALESCE(streak_shields, 0) AS streak_shields,
                        COALESCE(custom_title, '') AS custom_title,
+                       COALESCE(vip_boost_until, 0) AS vip_boost_until,
+                       COALESCE(mega_boost_until, 0) AS mega_boost_until,
+                       COALESCE(gold_until, 0) AS gold_until,
+                       COALESCE(season_x2_until, 0) AS season_x2_until,
                        COALESCE(is_banned, FALSE) AS is_banned
                 FROM user_profiles
-                ORDER BY season_points DESC, avg_score DESC
+                ORDER BY season_points DESC, coins DESC
                 LIMIT $1;
                 """,
                 limit,
@@ -978,8 +1241,25 @@ async def duelbot_search_users(db: Database, query: str, limit: int = 25) -> lis
 async def duelbot_action(db: Database, action: str, payload: dict[str, Any]) -> dict[str, Any]:
     assert db._pool is not None
     async with db._pool.acquire() as conn:
+        if action == "toggle_setting":
+            key = str(payload.get("key", "")).strip()
+            allowed = {k for k, _, _ in DB_TOGGLE_KEYS}
+            if key not in allowed:
+                raise ValueError("Ruxsat etilmagan sozlama kaliti.")
+            val = 1 if bool(payload.get("value")) else 0
+            await conn.execute(
+                """
+                INSERT INTO bot_settings (key, value) VALUES ($1, $2)
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+                """,
+                key,
+                val,
+            )
+            return {"message": f"{key} yangilandi"}
+
         if action == "adjust_player":
             user_id = int(payload["user_id"])
+            coins_delta = int(payload.get("coins_delta", 0))
             pts_delta = float(payload.get("season_points_delta", 0))
             shields_delta = int(payload.get("shields_delta", 0))
             custom_title = payload.get("custom_title")
@@ -987,13 +1267,15 @@ async def duelbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
                 row = await conn.fetchrow(
                     """
                     UPDATE user_profiles
-                    SET season_points = GREATEST(0, season_points + $2),
-                        streak_shields = GREATEST(0, COALESCE(streak_shields, 0) + $3),
-                        custom_title = $4
+                    SET coins = GREATEST(0, COALESCE(coins, 0) + $2),
+                        season_points = GREATEST(0, season_points + $3),
+                        streak_shields = GREATEST(0, COALESCE(streak_shields, 0) + $4),
+                        custom_title = $5
                     WHERE user_id = $1
-                    RETURNING user_id, name, season_points, streak_shields, custom_title, is_banned;
+                    RETURNING user_id, name, coins, season_points, streak_shields, custom_title;
                     """,
                     user_id,
+                    coins_delta,
                     pts_delta,
                     shields_delta,
                     str(custom_title).strip(),
@@ -1002,18 +1284,50 @@ async def duelbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
                 row = await conn.fetchrow(
                     """
                     UPDATE user_profiles
-                    SET season_points = GREATEST(0, season_points + $2),
-                        streak_shields = GREATEST(0, COALESCE(streak_shields, 0) + $3)
+                    SET coins = GREATEST(0, COALESCE(coins, 0) + $2),
+                        season_points = GREATEST(0, season_points + $3),
+                        streak_shields = GREATEST(0, COALESCE(streak_shields, 0) + $4)
                     WHERE user_id = $1
-                    RETURNING user_id, name, season_points, streak_shields, is_banned;
+                    RETURNING user_id, name, coins, season_points, streak_shields;
                     """,
                     user_id,
+                    coins_delta,
                     pts_delta,
                     shields_delta,
                 )
             if not row:
                 raise LookupError("O'yinchi topilmadi.")
             return {"message": "O'yinchi yangilandi", "user": _clean_row(row)}
+
+        if action == "gift_perk":
+            user_id = int(payload["user_id"])
+            perk = str(payload.get("perk", "")).strip()
+            days = max(1, min(365, int(payload.get("days", 7))))
+            col_map = {
+                "vip_boost": "vip_boost_until",
+                "mega_boost": "mega_boost_until",
+                "gold": "gold_until",
+                "season_x2": "season_x2_until",
+            }
+            col = col_map.get(perk)
+            if not col:
+                raise ValueError("Noto'g'ri sovg'a turi.")
+            now_ts = int(time.time())
+            add_sec = days * 86400
+            row = await conn.fetchrow(
+                f"""
+                UPDATE user_profiles
+                SET {col} = GREATEST(COALESCE({col}, 0), $2) + $3
+                WHERE user_id = $1
+                RETURNING user_id, name;
+                """,
+                user_id,
+                now_ts,
+                add_sec,
+            )
+            if not row:
+                raise LookupError("O'yinchi topilmadi.")
+            return {"message": f"{perk} +{days} kun berildi"}
 
         if action == "toggle_ban":
             user_id = int(payload["user_id"])
@@ -1041,6 +1355,39 @@ async def duelbot_action(db: Database, action: str, payload: dict[str, Any]) -> 
                 value,
             )
             return {"message": f"{key} = {value} saqlandi"}
+
+        if action == "set_kv":
+            key = str(payload.get("key", "")).strip()
+            if not key:
+                raise ValueError("KV key bo'sh bo'lmasligi kerak.")
+            val = str(payload.get("val", "")).strip()
+            await conn.execute(
+                """
+                INSERT INTO bot_kv (key, val) VALUES ($1, $2)
+                ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val;
+                """,
+                key,
+                val,
+            )
+            return {"message": f"{key} saqlandi"}
+
+        if action == "season_reset":
+            await conn.execute("UPDATE user_profiles SET season_points = 0.00;")
+            return {"message": "Mavsum ballari barcha o'yinchilarda 0 ga tushirildi"}
+
+        if action == "gift_all_24h":
+            now_ts = int(time.time())
+            add_sec = 86400
+            await conn.execute(
+                """
+                UPDATE user_profiles
+                SET season_x2_until = GREATEST(COALESCE(season_x2_until, 0), $1) + $2
+                WHERE COALESCE(is_banned, FALSE) = FALSE;
+                """,
+                now_ts,
+                add_sec,
+            )
+            return {"message": "Barcha faol o'yinchilarga 24 soatlik 2x mavsum bonusi berildi"}
 
         if action == "spawn_boss":
             boss_key = str(payload.get("boss_key") or "cyber_dragon").strip()
@@ -1160,6 +1507,16 @@ async def block_guide_search_users(db: Database, query: str, limit: int = 25) ->
     return _clean_rows(rows)
 
 
+async def block_guide_action(db: Database, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+    assert db._pool is not None
+    async with db._pool.acquire() as conn:
+        if action == "delete_user":
+            tg_id = int(payload["telegram_id"])
+            await conn.execute("DELETE FROM block_users WHERE telegram_id = $1;", tg_id)
+            return {"message": f"User {tg_id} o'chirildi"}
+    raise ValueError(f"Noma'lum amal: {action}")
+
+
 # ======================================================================
 # DISPATCHERS & BROADCAST
 # ======================================================================
@@ -1197,6 +1554,8 @@ async def execute_bot_action(
         return await giftbot_action(db, action, payload)
     if kind == "duelbot":
         return await duelbot_action(db, action, payload)
+    if kind == "block_guide":
+        return await block_guide_action(db, action, payload)
     raise ValueError(f"Ushbu bot turi uchun tezkor amal qo'llab-quvvatlanmaydi: {kind}")
 
 

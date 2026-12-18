@@ -1300,3 +1300,309 @@ code {
   from { opacity: 0; transform: translate(-50%, 10px) scale(0.95); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
+
+/* ==========================================================================
+   Enhanced Multi-Section UX: Floating Bottom Dock, Module Hub, Avatars, Bars
+   ========================================================================== */
+
+.content-with-dock {
+  padding-bottom: 92px;
+}
+
+/* Floating Glassmorphic Bottom Dock (Fitts's Law — Thumb Zone) */
+.bot-dock {
+  position: fixed;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 40;
+  width: calc(100% - 24px);
+  max-width: 540px;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 2px;
+  padding: 5px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36);
+}
+
+.dock-item {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-sec);
+  padding: 7px 4px 6px;
+  border-radius: 13px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: color 0.18s ease, background 0.2s var(--spring), transform 0.14s var(--spring);
+}
+
+.dock-item:active {
+  transform: scale(0.93);
+}
+
+.dock-item.active {
+  color: var(--text);
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.dock-item svg {
+  transition: transform 0.22s var(--spring-snappy);
+}
+
+.dock-item.active svg {
+  color: var(--accent);
+  transform: translateY(-1px) scale(1.06);
+}
+
+.dock-badge {
+  position: absolute;
+  top: 4px;
+  right: calc(50% - 17px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: #0b0c0f;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2-Column Dedicated Control Modules Hub */
+.module-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .module-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.module-tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  color: var(--text);
+  transition: border-color 0.16s ease, transform 0.16s var(--spring), background 0.16s ease;
+}
+
+.module-tile:hover {
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
+}
+
+.module-tile:active {
+  transform: scale(0.975);
+}
+
+.module-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.module-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+
+.module-icon.tone-amber { color: var(--amber); background: var(--amber-soft); border-color: transparent; }
+.module-icon.tone-green { color: var(--green); background: var(--green-soft); border-color: transparent; }
+.module-icon.tone-red { color: var(--red); background: var(--red-soft); border-color: transparent; }
+.module-icon.tone-accent { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: transparent; }
+
+.module-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.module-sub {
+  font-size: 11.5px;
+  color: var(--text-sec);
+  margin-top: 2px;
+}
+
+/* Dedicated Single Module Detail Header */
+.module-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.module-header-title {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: -0.015em;
+}
+
+/* Quick Module Jump Row on Overview */
+.quick-jump-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.quick-jump-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 11px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--text);
+  transition: transform 0.14s var(--spring), border-color 0.15s ease;
+}
+
+.quick-jump-card:active {
+  transform: scale(0.975);
+}
+
+.quick-jump-card:hover {
+  border-color: var(--border-strong);
+}
+
+/* User Avatar Monograms */
+.user-row-ident {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.user-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+  color: var(--text);
+}
+
+.user-avatar.is-vip {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.user-avatar.is-ban {
+  border-color: var(--red);
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+/* Progress Bars (Boss HP / Promo Usage) */
+.progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.4s var(--spring);
+}
+
+.progress-fill.green { background: var(--green); }
+.progress-fill.amber { background: var(--amber); }
+.progress-fill.red { background: var(--red); }
+
+/* Live Broadcast Telegram Preview Bubble */
+.preview-box {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px dashed var(--border-strong);
+}
+
+.preview-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-sec);
+  margin-bottom: 8px;
+}
+
+.tg-bubble {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px 14px 14px 4px;
+  padding: 10px 13px;
+  font-size: 13.5px;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tg-bubble a {
+  color: var(--accent);
+}
+
+.tg-bubble code {
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* Toast sits above bottom dock when bot workspace is open */
+body.dock-visible .toast {
+  bottom: 84px;
+}
