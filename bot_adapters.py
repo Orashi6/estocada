@@ -1619,3 +1619,300 @@ async def send_bot_broadcast(
         await asyncio.sleep(0.05)
 
     return {"total": len(recipient_ids), "sent": sent, "failed": failed}
+
+
+# ======================================================================
+# ADMIN-ONLY INLINE LOOKUP ACROSS OWN BOTS (Compact + Expandable Dropdowns)
+# ======================================================================
+
+def _fmt_num(val: Any) -> str:
+    try:
+        n = int(val)
+        return f"{n:,}".replace(",", " ")
+    except (ValueError, TypeError):
+        return str(val or "0")
+
+
+async def _search_single_bot_for_inline(
+    bot_id: str,
+    bot_name: str,
+    kind: str,
+    db: Database,
+    raw_query: str,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    if not db.is_connected or db._pool is None:
+        return []
+
+    exact = raw_query.strip().lstrip("@")
+    like = f"%{exact}%"
+
+    async with db._pool.acquire() as conn:
+        if kind == "xon_mafia":
+            rows = await conn.fetch(
+                """
+                SELECT user_id, username, full_name, xon_coin, olmos,
+                       games_played, wins, is_banned
+                FROM users
+                WHERE CAST(user_id AS TEXT) = $1
+                   OR CAST(user_id AS TEXT) ILIKE $2
+                   OR COALESCE(username, '') ILIKE $2
+                   OR COALESCE(full_name, '') ILIKE $2
+                ORDER BY (CAST(user_id AS TEXT) = $1) DESC, olmos DESC
+                LIMIT $3;
+                """,
+                exact,
+                like,
+                limit,
+            )
+            return [
+                {
+                    "user_id": int(r["user_id"]),
+                    "username": r["username"] or "",
+                    "full_name": r["full_name"] or "",
+                    "bot_id": bot_id,
+                    "bot_name": bot_name,
+                    "kind": kind,
+                    "data": _clean_row(r),
+                }
+                for r in rows
+            ]
+
+        if kind == "giftolishbot":
+            rows = await conn.fetch(
+                """
+                SELECT u.tg_id AS user_id, u.username, u.balance,
+                       COALESCE(u.is_vip, FALSE) AS is_vip,
+                       (b.tg_id IS NOT NULL) AS is_blocked,
+                       (SELECT COUNT(*)::BIGINT FROM orders o WHERE o.tg_id = u.tg_id) AS orders_count
+                FROM users u
+                LEFT JOIN blocked_users b ON b.tg_id = u.tg_id
+                WHERE CAST(u.tg_id AS TEXT) = $1
+                   OR CAST(u.tg_id AS TEXT) ILIKE $2
+                   OR COALESCE(u.username, '') ILIKE $2
+                ORDER BY (CAST(u.tg_id AS TEXT) = $1) DESC, u.balance DESC
+                LIMIT $3;
+                """,
+                exact,
+                like,
+                limit,
+            )
+            return [
+                {
+                    "user_id": int(r["user_id"]),
+                    "username": r["username"] or "",
+                    "full_name": "",
+                    "bot_id": bot_id,
+                    "bot_name": bot_name,
+                    "kind": kind,
+                    "data": _clean_row(r),
+                }
+                for r in rows
+            ]
+
+        if kind == "duelbot":
+            rows = await conn.fetch(
+                """
+                SELECT u.user_id, u.name AS full_name, u.username,
+                       u.avg_score, u.season_points, COALESCE(u.coins, 0) AS coins,
+                       u.wins, u.losses, COALESCE(u.is_banned, FALSE) AS is_banned,
+                       COALESCE(c.castle_lv, 0) AS castle_lv
+                FROM user_profiles u
+                LEFT JOIN user_castles c ON c.user_id = u.user_id
+                WHERE CAST(u.user_id AS TEXT) = $1
+                   OR CAST(u.user_id AS TEXT) ILIKE $2
+                   OR COALESCE(u.username, '') ILIKE $2
+                   OR COALESCE(u.name, '') ILIKE $2
+                ORDER BY (CAST(u.user_id AS TEXT) = $1) DESC, u.season_points DESC
+                LIMIT $3;
+                """,
+                exact,
+                like,
+                limit,
+            )
+            return [
+                {
+                    "user_id": int(r["user_id"]),
+                    "username": r["username"] or "",
+                    "full_name": r["full_name"] or "",
+                    "bot_id": bot_id,
+                    "bot_name": bot_name,
+                    "kind": kind,
+                    "data": _clean_row(r),
+                }
+                for r in rows
+            ]
+
+        if kind == "block_guide":
+            rows = await conn.fetch(
+                """
+                SELECT telegram_id AS user_id, username, full_name,
+                       start_count, last_choice, last_started_at
+                FROM block_users
+                WHERE CAST(telegram_id AS TEXT) = $1
+                   OR CAST(telegram_id AS TEXT) ILIKE $2
+                   OR COALESCE(username, '') ILIKE $2
+                   OR COALESCE(full_name, '') ILIKE $2
+                ORDER BY (CAST(telegram_id AS TEXT) = $1) DESC, last_started_at DESC
+                LIMIT $3;
+                """,
+                exact,
+                like,
+                limit,
+            )
+            return [
+                {
+                    "user_id": int(r["user_id"]),
+                    "username": r["username"] or "",
+                    "full_name": r["full_name"] or "",
+                    "bot_id": bot_id,
+                    "bot_name": bot_name,
+                    "kind": kind,
+                    "data": _clean_row(r),
+                }
+                for r in rows
+            ]
+
+    return []
+
+
+async def inline_lookup_across_bots(
+    bots: list[Any],
+    db_manager: Any,
+    query: str,
+    max_results: int = 10,
+) -> list[dict[str, Any]]:
+    """
+    Search user across all configured own bots in parallel and merge results by user_id.
+    Only bots where the user actually exists are included in each merged entry.
+    """
+    clean_q = query.strip().lstrip("@")
+    if len(clean_q) < 2:
+        return []
+
+    async def _query_one(bot: Any) -> list[dict[str, Any]]:
+        if not bot.has_adapter:
+            return []
+        try:
+            db = await asyncio.wait_for(
+                db_manager.get_for_bot(bot.id, bot.database_url, bot.use_main_db),
+                timeout=3.5,
+            )
+            return await asyncio.wait_for(
+                _search_single_bot_for_inline(
+                    bot_id=bot.id,
+                    bot_name=bot.name,
+                    kind=bot.kind,
+                    db=db,
+                    raw_query=clean_q,
+                    limit=max_results,
+                ),
+                timeout=3.5,
+            )
+        except Exception as exc:
+            logger.debug("Inline lookup skipped for %s: %s", bot.id, exc)
+            return []
+
+    per_bot_lists = await asyncio.gather(*(_query_one(b) for b in bots))
+
+    merged: dict[int, dict[str, Any]] = {}
+    for items in per_bot_lists:
+        for item in items:
+            uid = item["user_id"]
+            if uid not in merged:
+                merged[uid] = {
+                    "user_id": uid,
+                    "username": item["username"],
+                    "full_name": item["full_name"],
+                    "bots": [],
+                }
+            else:
+                if not merged[uid]["username"] and item["username"]:
+                    merged[uid]["username"] = item["username"]
+                if not merged[uid]["full_name"] and item["full_name"]:
+                    merged[uid]["full_name"] = item["full_name"]
+            merged[uid]["bots"].append(
+                {
+                    "bot_id": item["bot_id"],
+                    "bot_name": item["bot_name"],
+                    "kind": item["kind"],
+                    "data": item["data"],
+                }
+            )
+
+    # Sort: exact user_id or username match first, then users found in more bots
+    q_lower = clean_q.lower()
+    results = list(merged.values())
+    results.sort(
+        key=lambda u: (
+            0 if str(u["user_id"]) == clean_q or (u["username"] or "").lower() == q_lower else 1,
+            -len(u["bots"]),
+            u["user_id"],
+        )
+    )
+    return results[:max_results]
+
+
+def format_inline_user_card(entry: dict[str, Any]) -> tuple[str, str, str]:
+    """
+    Build compact Telegram HTML message with native <blockquote expandable> dropdowns
+    ONLY for the bots where this user has records.
+    Returns: (title, description, html_text)
+    """
+    import html as html_mod
+
+    uid = entry["user_id"]
+    username = (entry.get("username") or "").lstrip("@")
+    full_name = (entry.get("full_name") or "").strip()
+
+    display_name = full_name or (f"@{username}" if username else f"User {uid}")
+    title = f"{display_name}" + (f" (@{username})" if username and full_name else "")
+    bot_names = ", ".join(b["bot_name"] for b in entry["bots"])
+    description = f"ID: {uid} · {bot_names}"
+
+    safe_name = html_mod.escape(display_name)
+    user_tag = f" (@{html_mod.escape(username)})" if username and full_name else ""
+    header = (
+        f"👤 <b>{safe_name}</b>{user_tag}\n"
+        f"🆔 <code>{uid}</code> · Topildi: <b>{len(entry['bots'])} ta botda</b>"
+    )
+
+    blocks: list[str] = [header]
+    for b in entry["bots"]:
+        kind = b["kind"]
+        d = b["data"]
+        safe_bname = html_mod.escape(b["bot_name"])
+
+        if kind == "xon_mafia":
+            status = "🚫 Ban" if d.get("is_banned") else "✅ Faol"
+            blocks.append(
+                f"<blockquote expandable>🕵️ <b>{safe_bname}</b>\n"
+                f"Coin: <b>{_fmt_num(d.get('xon_coin', 0))}</b> · Olmos: <b>{_fmt_num(d.get('olmos', 0))}</b>\n"
+                f"O'yin: <b>{d.get('games_played', 0)}</b> ({d.get('wins', 0)}W) · {status}</blockquote>"
+            )
+        elif kind == "giftolishbot":
+            status = "🚫 Blok" if d.get("is_blocked") else "✅ Faol"
+            vip = "⭐ VIP" if d.get("is_vip") else "Oddiy"
+            blocks.append(
+                f"<blockquote expandable>🎁 <b>{safe_bname}</b>\n"
+                f"Balans: <b>{_fmt_num(d.get('balance', 0))} so'm</b> · {vip}\n"
+                f"Buyurtma: <b>{d.get('orders_count', 0)}</b> · {status}</blockquote>"
+            )
+        elif kind == "duelbot":
+            status = "🚫 Ban" if d.get("is_banned") else "✅ Faol"
+            castle = f" · Qal'a Lv.{d.get('castle_lv')}" if d.get("castle_lv") else ""
+            blocks.append(
+                f"<blockquote expandable>⚔️ <b>{safe_bname}</b>\n"
+                f"Avg: <b>{d.get('avg_score', 0)}</b> · Pts: <b>{d.get('season_points', 0)}</b> · Coin: <b>{_fmt_num(d.get('coins', 0))}</b>\n"
+                f"Duel: <b>{d.get('wins', 0)}W/{d.get('losses', 0)}L</b>{castle} · {status}</blockquote>"
+            )
+        elif kind == "block_guide":
+            choice = html_mod.escape(str(d.get("last_choice") or "—"))
+            last_dt = str(d.get("last_started_at") or "")[:16].replace("T", " ")
+            blocks.append(
+                f"<blockquote expandable>🛡 <b>{safe_bname}</b>\n"
+                f"/start: <b>{d.get('start_count', 0)}x</b> · Tanlov: <b>{choice}</b>\n"
+                f"Oxirgi: <code>{html_mod.escape(last_dt)}</code></blockquote>"
+            )
+
+    return title, description, "\n".join(blocks)

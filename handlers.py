@@ -1,13 +1,22 @@
 from __future__ import annotations
 
+import html
 import logging
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineQuery,
+    InlineQueryResultArticle,
+    InputTextMessageContent,
+    Message,
+)
 
-from db import Database
+from bot_adapters import format_inline_user_card, inline_lookup_across_bots
+from bots_config import ManagedBot
+from db import Database, DatabaseManager
 from keyboards import (
     admin_panel_keyboard,
     after_instagram_keyboard,
@@ -185,3 +194,76 @@ async def fallback_message(
         text=UNKNOWN_MESSAGE_TEXT,
         reply_markup=main_menu_keyboard(is_admin=is_admin, mini_app_url=mini_app_url),
     )
+
+
+@router.inline_query()
+async def admin_inline_lookup(
+    inline_query: InlineQuery,
+    admin_ids: set[int],
+    db_manager: DatabaseManager,
+    managed_bots: list[ManagedBot],
+) -> None:
+    user = inline_query.from_user
+    if user is None or user.id not in admin_ids:
+        await inline_query.answer(results=[], cache_time=5, is_personal=True)
+        return
+
+    query = (inline_query.query or "").strip()
+    if len(query.lstrip("@")) < 2:
+        hint = InlineQueryResultArticle(
+            id="admin_hint",
+            title="Admin qidiruv (o'z botlaringiz bo'yicha)",
+            description="User ID, @username yoki ism kiriting (kamida 2 ta belgi)",
+            input_message_content=InputTextMessageContent(
+                message_text=(
+                    "🔎 <b>Admin Inline Qidiruv</b>\n"
+                    "Bot username'idan keyin <code>ID</code>, <code>@username</code> "
+                    "yoki ism yozing."
+                ),
+                parse_mode="HTML",
+            ),
+        )
+        await inline_query.answer(results=[hint], cache_time=5, is_personal=True)
+        return
+
+    try:
+        matches = await inline_lookup_across_bots(
+            bots=managed_bots,
+            db_manager=db_manager,
+            query=query,
+            max_results=10,
+        )
+    except Exception:
+        logger.exception("Inline lookup failed for query=%r", query)
+        await inline_query.answer(results=[], cache_time=2, is_personal=True)
+        return
+
+    if not matches:
+        empty = InlineQueryResultArticle(
+            id="not_found",
+            title="Topilmadi",
+            description=f"«{query}» bo'yicha botlaringiz bazasida ma'lumot yo'q",
+            input_message_content=InputTextMessageContent(
+                message_text=f"🤷‍♂️ <code>{html.escape(query)}</code> bo'yicha ma'lumot topilmadi.",
+                parse_mode="HTML",
+            ),
+        )
+        await inline_query.answer(results=[empty], cache_time=5, is_personal=True)
+        return
+
+    articles: list[InlineQueryResultArticle] = []
+    for entry in matches:
+        title, description, html_text = format_inline_user_card(entry)
+        articles.append(
+            InlineQueryResultArticle(
+                id=f"u_{entry['user_id']}",
+                title=title[:64],
+                description=description[:120],
+                input_message_content=InputTextMessageContent(
+                    message_text=html_text,
+                    parse_mode="HTML",
+                ),
+            )
+        )
+
+    await inline_query.answer(results=articles, cache_time=5, is_personal=True)

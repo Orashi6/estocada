@@ -106,6 +106,8 @@ async def main() -> None:
     )
     dp = Dispatcher()
     dp["db"] = db
+    dp["db_manager"] = db_manager
+    dp["managed_bots"] = managed_bots
     dp["admin_ids"] = admin_ids
     dp["mini_app_url"] = mini_app_url
     dp.include_router(router)
