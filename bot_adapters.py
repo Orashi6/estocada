@@ -1622,8 +1622,84 @@ async def send_bot_broadcast(
 
 
 # ======================================================================
-# ADMIN-ONLY INLINE LOOKUP ACROSS OWN BOTS (Compact + Expandable Dropdowns)
+# ADMIN-ONLY INLINE LOOKUP ACROSS OWN BOTS (Join Dates + True Dropdowns)
 # ======================================================================
+
+# Verified Telegram numeric user_id -> (year, month) milestones for ≈ estimation
+_TG_ID_ANCHORS: list[tuple[int, int, int]] = [
+    (1_000_000, 2013, 8),
+    (27_684_099, 2013, 10),
+    (76_796_100, 2014, 5),
+    (150_000_000, 2015, 8),
+    (250_000_000, 2016, 7),
+    (350_000_000, 2017, 3),
+    (470_000_000, 2017, 10),
+    (600_000_000, 2018, 6),
+    (780_000_000, 2019, 2),
+    (1_000_000_000, 2019, 11),
+    (1_300_000_000, 2020, 7),
+    (1_650_000_000, 2021, 2),
+    (2_050_000_000, 2021, 10),
+    (5_050_000_000, 2021, 12),
+    (5_400_000_000, 2022, 6),
+    (5_800_000_000, 2022, 12),
+    (6_200_000_000, 2023, 6),
+    (6_700_000_000, 2023, 12),
+    (7_150_000_000, 2024, 5),
+    (7_755_842_746, 2024, 11),
+    (8_050_000_000, 2025, 5),
+    (8_450_000_000, 2025, 12),
+    (8_850_000_000, 2026, 6),
+    (9_200_000_000, 2026, 12),
+]
+
+
+def estimate_telegram_reg_date(user_id: int) -> str:
+    """
+    Estimate Telegram account creation month/year from numeric user_id.
+    Always prefixed with '≈' because Telegram Bot API does not expose official reg dates.
+    """
+    uid = int(user_id)
+    if uid <= _TG_ID_ANCHORS[0][0]:
+        return "≈ 08.2013"
+
+    for idx in range(len(_TG_ID_ANCHORS) - 1):
+        id1, y1, m1 = _TG_ID_ANCHORS[idx]
+        id2, y2, m2 = _TG_ID_ANCHORS[idx + 1]
+        if id1 <= uid <= id2:
+            ratio = (uid - id1) / max(1, (id2 - id1))
+            m_total_1 = y1 * 12 + (m1 - 1)
+            m_total_2 = y2 * 12 + (m2 - 1)
+            est_total = round(m_total_1 + ratio * (m_total_2 - m_total_1))
+            year, zero_month = divmod(est_total, 12)
+            return f"≈ {zero_month + 1:02d}.{year}"
+
+    return "≈ 2026+"
+
+
+def _fmt_date(val: Any) -> str:
+    """Format ISO timestamp or Unix epoch seconds into compact DD.MM.YYYY."""
+    if val is None or val == "":
+        return "—"
+    if isinstance(val, (int, float)):
+        ts = int(val)
+        if ts <= 0:
+            return "—"
+        try:
+            d = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc)
+            return d.strftime("%d.%m.%Y")
+        except (OSError, OverflowError, ValueError):
+            return "—"
+    text = str(val).strip()
+    if text.isdigit():
+        return _fmt_date(int(text))
+    try:
+        cleaned = text[:-1] + "+00:00" if text.endswith("Z") else text
+        d = dt.datetime.fromisoformat(cleaned)
+        return d.strftime("%d.%m.%Y")
+    except ValueError:
+        return text[:10]
+
 
 def _fmt_num(val: Any) -> str:
     try:
@@ -1640,31 +1716,42 @@ async def _search_single_bot_for_inline(
     db: Database,
     raw_query: str,
     limit: int = 8,
+    exact_user_id: int | None = None,
 ) -> list[dict[str, Any]]:
     if not db.is_connected or db._pool is None:
         return []
 
-    exact = raw_query.strip().lstrip("@")
+    exact = str(exact_user_id) if exact_user_id is not None else raw_query.strip().lstrip("@")
     like = f"%{exact}%"
 
     async with db._pool.acquire() as conn:
         if kind == "xon_mafia":
-            rows = await conn.fetch(
-                """
-                SELECT user_id, username, full_name, xon_coin, olmos,
-                       games_played, wins, is_banned
-                FROM users
-                WHERE CAST(user_id AS TEXT) = $1
-                   OR CAST(user_id AS TEXT) ILIKE $2
-                   OR COALESCE(username, '') ILIKE $2
-                   OR COALESCE(full_name, '') ILIKE $2
-                ORDER BY (CAST(user_id AS TEXT) = $1) DESC, olmos DESC
-                LIMIT $3;
-                """,
-                exact,
-                like,
-                limit,
-            )
+            if exact_user_id is not None:
+                rows = await conn.fetch(
+                    """
+                    SELECT user_id, username, full_name, xon_coin, olmos,
+                           games_played, wins, is_banned, created_at
+                    FROM users WHERE user_id = $1 LIMIT 1;
+                    """,
+                    exact_user_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT user_id, username, full_name, xon_coin, olmos,
+                           games_played, wins, is_banned, created_at
+                    FROM users
+                    WHERE CAST(user_id AS TEXT) = $1
+                       OR CAST(user_id AS TEXT) ILIKE $2
+                       OR COALESCE(username, '') ILIKE $2
+                       OR COALESCE(full_name, '') ILIKE $2
+                    ORDER BY (CAST(user_id AS TEXT) = $1) DESC, olmos DESC
+                    LIMIT $3;
+                    """,
+                    exact,
+                    like,
+                    limit,
+                )
             return [
                 {
                     "user_id": int(r["user_id"]),
@@ -1679,24 +1766,38 @@ async def _search_single_bot_for_inline(
             ]
 
         if kind == "giftolishbot":
-            rows = await conn.fetch(
-                """
-                SELECT u.tg_id AS user_id, u.username, u.balance,
-                       COALESCE(u.is_vip, FALSE) AS is_vip,
-                       (b.tg_id IS NOT NULL) AS is_blocked,
-                       (SELECT COUNT(*)::BIGINT FROM orders o WHERE o.tg_id = u.tg_id) AS orders_count
-                FROM users u
-                LEFT JOIN blocked_users b ON b.tg_id = u.tg_id
-                WHERE CAST(u.tg_id AS TEXT) = $1
-                   OR CAST(u.tg_id AS TEXT) ILIKE $2
-                   OR COALESCE(u.username, '') ILIKE $2
-                ORDER BY (CAST(u.tg_id AS TEXT) = $1) DESC, u.balance DESC
-                LIMIT $3;
-                """,
-                exact,
-                like,
-                limit,
-            )
+            if exact_user_id is not None:
+                rows = await conn.fetch(
+                    """
+                    SELECT u.tg_id AS user_id, u.username, u.balance, u.created,
+                           COALESCE(u.is_vip, FALSE) AS is_vip,
+                           (b.tg_id IS NOT NULL) AS is_blocked,
+                           (SELECT COUNT(*)::BIGINT FROM orders o WHERE o.tg_id = u.tg_id) AS orders_count
+                    FROM users u
+                    LEFT JOIN blocked_users b ON b.tg_id = u.tg_id
+                    WHERE u.tg_id = $1 LIMIT 1;
+                    """,
+                    exact_user_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT u.tg_id AS user_id, u.username, u.balance, u.created,
+                           COALESCE(u.is_vip, FALSE) AS is_vip,
+                           (b.tg_id IS NOT NULL) AS is_blocked,
+                           (SELECT COUNT(*)::BIGINT FROM orders o WHERE o.tg_id = u.tg_id) AS orders_count
+                    FROM users u
+                    LEFT JOIN blocked_users b ON b.tg_id = u.tg_id
+                    WHERE CAST(u.tg_id AS TEXT) = $1
+                       OR CAST(u.tg_id AS TEXT) ILIKE $2
+                       OR COALESCE(u.username, '') ILIKE $2
+                    ORDER BY (CAST(u.tg_id AS TEXT) = $1) DESC, u.balance DESC
+                    LIMIT $3;
+                    """,
+                    exact,
+                    like,
+                    limit,
+                )
             return [
                 {
                     "user_id": int(r["user_id"]),
@@ -1711,25 +1812,41 @@ async def _search_single_bot_for_inline(
             ]
 
         if kind == "duelbot":
-            rows = await conn.fetch(
-                """
-                SELECT u.user_id, u.name AS full_name, u.username,
-                       u.avg_score, u.season_points, COALESCE(u.coins, 0) AS coins,
-                       u.wins, u.losses, COALESCE(u.is_banned, FALSE) AS is_banned,
-                       COALESCE(c.castle_lv, 0) AS castle_lv
-                FROM user_profiles u
-                LEFT JOIN user_castles c ON c.user_id = u.user_id
-                WHERE CAST(u.user_id AS TEXT) = $1
-                   OR CAST(u.user_id AS TEXT) ILIKE $2
-                   OR COALESCE(u.username, '') ILIKE $2
-                   OR COALESCE(u.name, '') ILIKE $2
-                ORDER BY (CAST(u.user_id AS TEXT) = $1) DESC, u.season_points DESC
-                LIMIT $3;
-                """,
-                exact,
-                like,
-                limit,
-            )
+            if exact_user_id is not None:
+                rows = await conn.fetch(
+                    """
+                    SELECT u.user_id, u.name AS full_name, u.username,
+                           u.avg_score, u.season_points, COALESCE(u.coins, 0) AS coins,
+                           u.wins, u.losses, COALESCE(u.is_banned, FALSE) AS is_banned,
+                           u.cached_at,
+                           COALESCE(c.castle_lv, 0) AS castle_lv
+                    FROM user_profiles u
+                    LEFT JOIN user_castles c ON c.user_id = u.user_id
+                    WHERE u.user_id = $1 LIMIT 1;
+                    """,
+                    exact_user_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT u.user_id, u.name AS full_name, u.username,
+                           u.avg_score, u.season_points, COALESCE(u.coins, 0) AS coins,
+                           u.wins, u.losses, COALESCE(u.is_banned, FALSE) AS is_banned,
+                           u.cached_at,
+                           COALESCE(c.castle_lv, 0) AS castle_lv
+                    FROM user_profiles u
+                    LEFT JOIN user_castles c ON c.user_id = u.user_id
+                    WHERE CAST(u.user_id AS TEXT) = $1
+                       OR CAST(u.user_id AS TEXT) ILIKE $2
+                       OR COALESCE(u.username, '') ILIKE $2
+                       OR COALESCE(u.name, '') ILIKE $2
+                    ORDER BY (CAST(u.user_id AS TEXT) = $1) DESC, u.season_points DESC
+                    LIMIT $3;
+                    """,
+                    exact,
+                    like,
+                    limit,
+                )
             return [
                 {
                     "user_id": int(r["user_id"]),
@@ -1744,22 +1861,32 @@ async def _search_single_bot_for_inline(
             ]
 
         if kind == "block_guide":
-            rows = await conn.fetch(
-                """
-                SELECT telegram_id AS user_id, username, full_name,
-                       start_count, last_choice, last_started_at
-                FROM block_users
-                WHERE CAST(telegram_id AS TEXT) = $1
-                   OR CAST(telegram_id AS TEXT) ILIKE $2
-                   OR COALESCE(username, '') ILIKE $2
-                   OR COALESCE(full_name, '') ILIKE $2
-                ORDER BY (CAST(telegram_id AS TEXT) = $1) DESC, last_started_at DESC
-                LIMIT $3;
-                """,
-                exact,
-                like,
-                limit,
-            )
+            if exact_user_id is not None:
+                rows = await conn.fetch(
+                    """
+                    SELECT telegram_id AS user_id, username, full_name,
+                           start_count, last_choice, first_started_at, last_started_at
+                    FROM block_users WHERE telegram_id = $1 LIMIT 1;
+                    """,
+                    exact_user_id,
+                )
+            else:
+                rows = await conn.fetch(
+                    """
+                    SELECT telegram_id AS user_id, username, full_name,
+                           start_count, last_choice, first_started_at, last_started_at
+                    FROM block_users
+                    WHERE CAST(telegram_id AS TEXT) = $1
+                       OR CAST(telegram_id AS TEXT) ILIKE $2
+                       OR COALESCE(username, '') ILIKE $2
+                       OR COALESCE(full_name, '') ILIKE $2
+                    ORDER BY (CAST(telegram_id AS TEXT) = $1) DESC, last_started_at DESC
+                    LIMIT $3;
+                    """,
+                    exact,
+                    like,
+                    limit,
+                )
             return [
                 {
                     "user_id": int(r["user_id"]),
@@ -1781,13 +1908,14 @@ async def inline_lookup_across_bots(
     db_manager: Any,
     query: str,
     max_results: int = 10,
+    exact_user_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """
     Search user across all configured own bots in parallel and merge results by user_id.
     Only bots where the user actually exists are included in each merged entry.
     """
-    clean_q = query.strip().lstrip("@")
-    if len(clean_q) < 2:
+    clean_q = str(exact_user_id) if exact_user_id is not None else query.strip().lstrip("@")
+    if exact_user_id is None and len(clean_q) < 2:
         return []
 
     async def _query_one(bot: Any) -> list[dict[str, Any]]:
@@ -1806,6 +1934,7 @@ async def inline_lookup_across_bots(
                     db=db,
                     raw_query=clean_q,
                     limit=max_results,
+                    exact_user_id=exact_user_id,
                 ),
                 timeout=3.5,
             )
@@ -1840,7 +1969,6 @@ async def inline_lookup_across_bots(
                 }
             )
 
-    # Sort: exact user_id or username match first, then users found in more bots
     q_lower = clean_q.lower()
     results = list(merged.values())
     results.sort(
@@ -1853,10 +1981,63 @@ async def inline_lookup_across_bots(
     return results[:max_results]
 
 
-def format_inline_user_card(entry: dict[str, Any]) -> tuple[str, str, str]:
+def _format_bot_detail_section(b: dict[str, Any]) -> str:
+    """Clean, compact non-quote detail section for one expanded bot dropdown."""
+    import html as html_mod
+
+    kind = b["kind"]
+    d = b["data"]
+    safe_bname = html_mod.escape(b["bot_name"])
+
+    if kind == "xon_mafia":
+        status = "🚫 Ban" if d.get("is_banned") else "✅ Faol"
+        joined = _fmt_date(d.get("created_at"))
+        return (
+            f"▾ <b>{safe_bname}</b>\n"
+            f"   Coin: <b>{_fmt_num(d.get('xon_coin', 0))}</b> · Olmos: <b>{_fmt_num(d.get('olmos', 0))}</b>\n"
+            f"   O'yin: <b>{d.get('games_played', 0)}</b> ({d.get('wins', 0)}W) · {status}\n"
+            f"   📅 Qo'shilgan: <code>{joined}</code>"
+        )
+    if kind == "giftolishbot":
+        status = "🚫 Blok" if d.get("is_blocked") else "✅ Faol"
+        vip = "⭐ VIP" if d.get("is_vip") else "Oddiy"
+        joined = _fmt_date(d.get("created"))
+        return (
+            f"▾ <b>{safe_bname}</b>\n"
+            f"   Balans: <b>{_fmt_num(d.get('balance', 0))} so'm</b> · {vip}\n"
+            f"   Buyurtma: <b>{d.get('orders_count', 0)}</b> · {status}\n"
+            f"   📅 Qo'shilgan: <code>{joined}</code>"
+        )
+    if kind == "duelbot":
+        status = "🚫 Ban" if d.get("is_banned") else "✅ Faol"
+        castle = f" · Qal'a Lv.{d.get('castle_lv')}" if d.get("castle_lv") else ""
+        joined = _fmt_date(d.get("cached_at"))
+        return (
+            f"▾ <b>{safe_bname}</b>\n"
+            f"   Avg: <b>{d.get('avg_score', 0)}</b> · Pts: <b>{d.get('season_points', 0)}</b> · Coin: <b>{_fmt_num(d.get('coins', 0))}</b>\n"
+            f"   Duel: <b>{d.get('wins', 0)}W/{d.get('losses', 0)}L</b>{castle} · {status}\n"
+            f"   📅 Qo'shilgan: <code>{joined}</code>"
+        )
+    if kind == "block_guide":
+        choice = html_mod.escape(str(d.get("last_choice") or "—"))
+        joined = _fmt_date(d.get("first_started_at"))
+        last_dt = _fmt_date(d.get("last_started_at"))
+        return (
+            f"▾ <b>{safe_bname}</b>\n"
+            f"   /start: <b>{d.get('start_count', 0)}x</b> · Tanlov: <b>{choice}</b>\n"
+            f"   📅 Qo'shilgan: <code>{joined}</code> · Oxirgi: <code>{last_dt}</code>"
+        )
+    return f"▾ <b>{safe_bname}</b>"
+
+
+def format_inline_user_card(
+    entry: dict[str, Any],
+    open_bot_id: str | None = None,
+) -> tuple[str, str, str]:
     """
-    Build compact Telegram HTML message with native <blockquote expandable> dropdowns
-    ONLY for the bots where this user has records.
+    Build compact Telegram HTML message WITHOUT <blockquote> quotes.
+    Bot sections are expanded/collapsed via interactive inline dropdown buttons.
+    open_bot_id: None (all collapsed), specific bot_id (e.g. 'bot1'), or 'all'.
     Returns: (title, description, html_text)
     """
     import html as html_mod
@@ -1867,52 +2048,29 @@ def format_inline_user_card(entry: dict[str, Any]) -> tuple[str, str, str]:
 
     display_name = full_name or (f"@{username}" if username else f"User {uid}")
     title = f"{display_name}" + (f" (@{username})" if username and full_name else "")
+    tg_reg = estimate_telegram_reg_date(uid)
     bot_names = ", ".join(b["bot_name"] for b in entry["bots"])
-    description = f"ID: {uid} · {bot_names}"
+    description = f"ID: {uid} · TG {tg_reg} · {bot_names}"
 
     safe_name = html_mod.escape(display_name)
     user_tag = f" (@{html_mod.escape(username)})" if username and full_name else ""
-    header = (
-        f"👤 <b>{safe_name}</b>{user_tag}\n"
-        f"🆔 <code>{uid}</code> · Topildi: <b>{len(entry['bots'])} ta botda</b>"
-    )
 
-    blocks: list[str] = [header]
-    for b in entry["bots"]:
-        kind = b["kind"]
-        d = b["data"]
-        safe_bname = html_mod.escape(b["bot_name"])
+    lines = [
+        f"👤 <b>{safe_name}</b>{user_tag}",
+        f"🆔 <code>{uid}</code> · 📅 TG: <b>{tg_reg}</b>",
+        f"🤖 Topildi: <b>{len(entry['bots'])} ta botda</b>",
+    ]
 
-        if kind == "xon_mafia":
-            status = "🚫 Ban" if d.get("is_banned") else "✅ Faol"
-            blocks.append(
-                f"<blockquote expandable>🕵️ <b>{safe_bname}</b>\n"
-                f"Coin: <b>{_fmt_num(d.get('xon_coin', 0))}</b> · Olmos: <b>{_fmt_num(d.get('olmos', 0))}</b>\n"
-                f"O'yin: <b>{d.get('games_played', 0)}</b> ({d.get('wins', 0)}W) · {status}</blockquote>"
-            )
-        elif kind == "giftolishbot":
-            status = "🚫 Blok" if d.get("is_blocked") else "✅ Faol"
-            vip = "⭐ VIP" if d.get("is_vip") else "Oddiy"
-            blocks.append(
-                f"<blockquote expandable>🎁 <b>{safe_bname}</b>\n"
-                f"Balans: <b>{_fmt_num(d.get('balance', 0))} so'm</b> · {vip}\n"
-                f"Buyurtma: <b>{d.get('orders_count', 0)}</b> · {status}</blockquote>"
-            )
-        elif kind == "duelbot":
-            status = "🚫 Ban" if d.get("is_banned") else "✅ Faol"
-            castle = f" · Qal'a Lv.{d.get('castle_lv')}" if d.get("castle_lv") else ""
-            blocks.append(
-                f"<blockquote expandable>⚔️ <b>{safe_bname}</b>\n"
-                f"Avg: <b>{d.get('avg_score', 0)}</b> · Pts: <b>{d.get('season_points', 0)}</b> · Coin: <b>{_fmt_num(d.get('coins', 0))}</b>\n"
-                f"Duel: <b>{d.get('wins', 0)}W/{d.get('losses', 0)}L</b>{castle} · {status}</blockquote>"
-            )
-        elif kind == "block_guide":
-            choice = html_mod.escape(str(d.get("last_choice") or "—"))
-            last_dt = str(d.get("last_started_at") or "")[:16].replace("T", " ")
-            blocks.append(
-                f"<blockquote expandable>🛡 <b>{safe_bname}</b>\n"
-                f"/start: <b>{d.get('start_count', 0)}x</b> · Tanlov: <b>{choice}</b>\n"
-                f"Oxirgi: <code>{html_mod.escape(last_dt)}</code></blockquote>"
-            )
+    if open_bot_id == "all":
+        lines.append("")
+        lines.extend(_format_bot_detail_section(b) for b in entry["bots"])
+    elif open_bot_id:
+        for b in entry["bots"]:
+            if b["bot_id"] == open_bot_id:
+                lines.append("")
+                lines.append(_format_bot_detail_section(b))
+                break
+    else:
+        lines.append("<i>Batafsil ko'rish uchun pastdan botni tanlang ↓</i>")
 
-    return title, description, "\n".join(blocks)
+    return title, description, "\n".join(lines)

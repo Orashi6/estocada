@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 import logging
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
@@ -21,6 +21,7 @@ from keyboards import (
     admin_panel_keyboard,
     after_instagram_keyboard,
     after_telegram_keyboard,
+    inline_user_dropdown_keyboard,
     main_menu_keyboard,
 )
 from texts import (
@@ -253,7 +254,7 @@ async def admin_inline_lookup(
 
     articles: list[InlineQueryResultArticle] = []
     for entry in matches:
-        title, description, html_text = format_inline_user_card(entry)
+        title, description, html_text = format_inline_user_card(entry, open_bot_id=None)
         articles.append(
             InlineQueryResultArticle(
                 id=f"u_{entry['user_id']}",
@@ -263,7 +264,70 @@ async def admin_inline_lookup(
                     message_text=html_text,
                     parse_mode="HTML",
                 ),
+                reply_markup=inline_user_dropdown_keyboard(entry, open_bot_id=None),
             )
         )
 
     await inline_query.answer(results=articles, cache_time=5, is_personal=True)
+
+
+@router.callback_query(F.data.startswith("il:"))
+async def cb_inline_user_dropdown(
+    callback: CallbackQuery,
+    bot: Bot,
+    admin_ids: set[int],
+    db_manager: DatabaseManager,
+    managed_bots: list[ManagedBot],
+) -> None:
+    user = callback.from_user
+    if user is None or user.id not in admin_ids:
+        await callback.answer("🔒 Faqat adminlar uchun", show_alert=False)
+        return
+
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3:
+        await callback.answer()
+        return
+
+    try:
+        target_uid = int(parts[1])
+    except ValueError:
+        await callback.answer()
+        return
+
+    raw_target = parts[2]
+    open_bot_id = None if raw_target == "none" else raw_target
+
+    matches = await inline_lookup_across_bots(
+        bots=managed_bots,
+        db_manager=db_manager,
+        query="",
+        max_results=1,
+        exact_user_id=target_uid,
+    )
+    if not matches:
+        await callback.answer("Ma'lumot topilmadi", show_alert=False)
+        return
+
+    entry = matches[0]
+    _title, _desc, html_text = format_inline_user_card(entry, open_bot_id=open_bot_id)
+    markup = inline_user_dropdown_keyboard(entry, open_bot_id=open_bot_id)
+
+    try:
+        if callback.inline_message_id:
+            await bot.edit_message_text(
+                inline_message_id=callback.inline_message_id,
+                text=html_text,
+                reply_markup=markup,
+                parse_mode="HTML",
+            )
+        elif callback.message is not None:
+            await callback.message.edit_text(
+                text=html_text,
+                reply_markup=markup,
+            )
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            logger.warning("Inline dropdown edit failed: %s", exc)
+
+    await callback.answer()
